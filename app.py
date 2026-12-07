@@ -453,6 +453,7 @@ def pagina_login():
                         ).props("outlined dense color=primary").classes("w-full")
 
                         def acao_cadastrar():
+                            db = inicializar_firebase()
                             email_limpo = (novo_email.value or "").lower().strip()
                             senha_limpa = (nova_senha.value or "").strip()
                             if not email_limpo or not senha_limpa:
