@@ -1,4 +1,3 @@
-import streamlit as st
 import pandas as pd
 import io
 import os
@@ -14,222 +13,182 @@ import firebase_admin
 from firebase_admin import auth, credentials, firestore
 from google.oauth2 import service_account
 from datetime import datetime, timezone, timedelta
+from nicegui import app, ui
+from functools import lru_cache
 
 # =========================================================================
-# 1. CONFIGURAÇÕES TÉCNICAS DA PÁGINA & INICIALIZAÇÃO SEGURA DO FIREBASE
+# 1. ARQUIVOS ESTÁTICOS & INICIALIZAÇÃO SEGURA DO FIREBASE
 # =========================================================================
 
-st.set_page_config(
-    page_title="Gerador de Fichas Catalográficas - VCB Senado",
-    page_icon="logo_bibliokhan.ico",
-    layout="wide"
-)
+app.add_static_files("/static", ".")
 
-# --- ADICIONAR A LOGO NA BARRA LATERAL ---
-st.sidebar.image("logo_bibliokhan.png", use_container_width=True)
 
-# --- BARRA LATERAL (Tudo encostado na esquerda) ---
-with st.sidebar:
-    st.title("**BiblioKhan**")
-    st.write("**Inteligência e Automação para Bibliotecas**")
-    st.write("bibliokhancontato@gmail.com")
-    st.markdown("---")
+import os
+from firebase_admin import credentials, initialize_app
 
-# Tenta pegar da variável de ambiente do Railway primeiro
-firebase_env = os.environ.get("FIREBASE_CREDENTIALS")
-
-if firebase_env:
-    cred_dict = json.loads(firebase_env)
-elif "firebase" in st.secrets:
-    cred_dict = dict(st.secrets["firebase"])
-else:
-    st.error("Variável FIREBASE_CREDENTIALS não encontrada no ambiente do Railway!")
-    st.stop()
-
-if not firebase_admin._apps:
-    try:
-        # Ajusta as quebras de linha diretamente no cred_dict
-        if "private_key" in cred_dict:
-            cred_dict["private_key"] = cred_dict["private_key"].replace("\\n", "\n")
+def inicializar_firebase():
+    # Define o caminho absoluto exato na mesma pasta do app.py
+    caminho_credencial = os.path.join(os.path.dirname(__file__), "credenciais.json")
+    
+    if not os.path.exists(caminho_credencial):
+        raise FileNotFoundError(f"Arquivo 'credenciais.json' não foi encontrado em: {caminho_credencial}")
         
-        cred = credentials.Certificate(cred_dict)
-        firebase_admin.initialize_app(cred)
-    except Exception as e:
-        st.error(f"❌ Erro crítico nas credenciais do Firebase: {str(e)}")
+    cred = credentials.Certificate(caminho_credencial)
+    return initialize_app(cred)
 
-@st.cache_resource
-def init_firebase():
-  if not firebase_admin._apps:
-    if "firebase" in st.secrets:
-      key_dict = dict(st.secrets["firebase"])
-      creds = credentials.Certificate(key_dict)
-      firebase_admin.initialize_app(creds)
-    else:
-      creds = credentials.Certificate("credenciais.json")
-      firebase_admin.initialize_app(creds)
-  return firestore.client()
+db = inicializar_firebase()
+
 
 # =========================================================================
-# 🌟 RECARGA AUTOMÁTICA EM BACKEND
+# 2. IDENTIDADE VISUAL BIBLIOKHAN (ROXO, LILÁS, BRANCO E AZUL TECH)
 # =========================================================================
-def atualizar_saldo_usuario(uid):
-    """
-    1. Atualiza/Sincroniza o saldo do usuário na memória do Streamlit.
-    2. Se o usuário ainda não existir no banco (Firestore), cria o registro automaticamente.
-    """
+
+def aplicar_tema_bibliokhan():
+    """Injeta a paleta oficial da BiblioKhan nos componentes NiceGUI/Quasar."""
+    ui.colors(
+        primary="#6D28D9",    # Roxo principal (ações e destaques)
+        secondary="#0284C7",  # Azul Tech (botões secundários, links e ícones)
+        accent="#B19FFB",     # Lilás oficial BiblioKhan
+        dark="#1E1B4B",       # Roxo-azulado profundo
+        positive="#059669",
+        negative="#DC2626",
+        warning="#D97706",
+    )
+    ui.add_head_html("""
+        <style>
+            body {
+                background-color: #F8F7FF; /* Branco suave com toque lilás */
+            }
+            .bibliokhan-gradient {
+                background: linear-gradient(135deg, #1E1B4B 0%, #5B21B6 55%, #0284C7 100%);
+            }
+            .bibliokhan-card-accent {
+                border-top: 4px solid #6D28D9;
+            }
+            .ficha-monospace textarea, .ficha-monospace pre {
+                font-family: 'Courier New', Courier, monospace !important;
+            }
+            /* Destaque lilás nas abas ativas */
+            .q-tab--active {
+                background-color: rgba(177, 159, 251, 0.22) !important;
+                color: #4C1D95 !important;
+                font-weight: 700 !important;
+                border-radius: 8px 8px 0 0;
+            }
+        </style>
+    """)
+
+
+# =========================================================================
+# 3. REGRAS DE NEGÓCIO: CRÉDITOS, HISTÓRICO, ABNT E EXPORTAÇÃO DOCX
+# =========================================================================
+
+def atualizar_saldo_usuario(uid: str) -> int:
     if not uid:
         return 0
-
     try:
-        db = init_firebase()
         doc_ref = db.collection("usuarios").document(uid)
         doc = doc_ref.get()
 
-        # -----------------------------------------------------------
-        # SITUAÇÃO 1: O usuário JÁ EXISTE no banco de dados
-        # -----------------------------------------------------------
         if doc.exists:
             dados = doc.to_dict()
-            # Pega o saldo atual do Firestore (mantém o valor real do usuário)
             saldo = dados.get("creditos", 0)
-
-        # -----------------------------------------------------------
-        # SITUAÇÃO 2: O usuário NÃO EXISTE no banco de dados
-        # -----------------------------------------------------------
         else:
-            saldo = 4  # Créditos iniciais de boas-vindas
-            email_usuario = st.session_state.get("usuario_atual", "").lower().strip()
-            
-            # Cadastra o usuário no Firestore no primeiro login
+            saldo = 4
+            email_usuario = app.storage.user.get("usuario_atual", "").lower().strip()
             doc_ref.set({
                 "email": email_usuario,
                 "creditos": saldo
             })
 
-        # --- AÇÃO COMUM: Atualiza o saldo na memória da sessão do Streamlit ---
-        st.session_state["creditos_ativos"] = saldo
+        app.storage.user["creditos_ativos"] = saldo
         return saldo
-
     except Exception as e:
-        st.error(f"❌ Erro ao sincronizar/consultar saldo: {e}")
-        # Em caso de falha de conexão, mantém o saldo que já estava na memória
-        return st.session_state.get("creditos_ativos", 0)
+        ui.notify(f"Erro ao sincronizar/consultar saldo: {e}", type="negative")
+        return app.storage.user.get("creditos_ativos", 0)
 
-def descontar_credito_usuario(uid):
-    """
-    Verifica o saldo, desconta 1 crédito no Firestore e atualiza o session_state.
-    Retorna o novo saldo em caso de sucesso, ou None se falhar.
-    """
+
+def descontar_credito_usuario(uid: str):
     if not uid:
-        st.error("❌ Erro: UID do usuário não foi localizado no sistema.")
+        ui.notify("Erro: UID do usuário não foi localizado no sistema.", type="negative")
         return None
-
     try:
-        db = init_firebase()
         doc_ref = db.collection("usuarios").document(uid)
         doc = doc_ref.get()
 
-        # 1. Se o documento não existir, cria com saldo zerado para não quebrar o app
         if not doc.exists:
-            st.error("❌ Usuário não encontrado no banco de dados.")
+            ui.notify("Usuário não encontrado no banco de dados.", type="negative")
             return None
 
         dados = doc.to_dict()
         saldo_atual = dados.get("creditos", 0)
 
-        # 2. Bloqueia a execução se o saldo for menor ou igual a 0
         if saldo_atual <= 0:
-            st.warning("⚠️ Você não possui créditos suficientes.")
+            ui.notify("Você não possui créditos suficientes.", type="warning")
             return None
 
-        # 3. Abate 1 crédito e salva no Firestore
         novo_saldo = saldo_atual - 1
         doc_ref.update({"creditos": novo_saldo})
 
-        # 4. Sincroniza com a memória do Streamlit
-        st.session_state["creditos_ativos"] = novo_saldo
+        app.storage.user["creditos_ativos"] = novo_saldo
         return novo_saldo
-
     except Exception as e:
-        # Exibe o erro real retornado pelo banco de dados no terminal/tela
-        st.error(f"❌ Erro ao atualizar banco: {e}")
+        ui.notify(f"Erro ao atualizar banco: {e}", type="negative")
         return None
 
+
 def salvar_historico_firestore(
-    uid_usuario, email_usuario, titulo_livro, assuntos_lista
-):
-  db = init_firebase()
-  try:
-    db.collection("historico").add({
-        "uid": uid_usuario,
-        "email": email_usuario,
-        "titulo": titulo_livro,
-        "assuntos": assuntos_lista,
-        "data": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-    })
-    return True
-  except Exception as e:
-    print(f"Erro ao salvar histórico: {e}")
-    return False
+    uid_usuario: str, email_usuario: str, titulo_livro: str, assuntos_lista: list
+) -> bool:
+    try:
+        db.collection("historico").add({
+            "uid": uid_usuario,
+            "email": email_usuario,
+            "titulo": titulo_livro,
+            "assuntos": assuntos_lista,
+            "data": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+        })
+        return True
+    except Exception as e:
+        print(f"Erro ao salvar histórico: {e}")
+        return False
 
 
-def api_obter_produtividade_juridica(uid_usuario):
-  db = init_firebase()
-  try:
-    docs = db.collection("historico").where("uid", "==", uid_usuario).stream()
+def api_obter_produtividade_juridica(uid_usuario: str) -> pd.DataFrame:
+    try:
+        docs = db.collection("historico").where("uid", "==", uid_usuario).stream()
+        lista_dados = []
+        for doc in docs:
+            dados = doc.to_dict()
+            assuntos = dados.get("assuntos", [])
+            assuntos_str = ", ".join(assuntos) if isinstance(assuntos, list) else str(assuntos)
+            lista_dados.append({
+                "data": dados.get("data", ""),
+                "email": dados.get("email", ""),
+                "titulo": dados.get("titulo", ""),
+                "assunto": assuntos_str,
+            })
+        df = pd.DataFrame(lista_dados)
+        if df.empty:
+            df = pd.DataFrame(columns=["data", "email", "titulo", "assunto"])
+        return df
+    except Exception as e:
+        ui.notify(f"Erro ao carregar produtividade: {e}", type="negative")
+        return pd.DataFrame(columns=["data", "email", "titulo", "assunto"])
 
-    lista_dados = []
-    for doc in docs:
-      dados = doc.to_dict()
-      assuntos = dados.get("assuntos", [])
-      if isinstance(assuntos, list):
-        assuntos_str = ", ".join(assuntos)
-      else:
-        assuntos_str = str(assuntos)
-
-      lista_dados.append({
-          "data": dados.get("data", ""),
-          "email": dados.get("email", ""),
-          "titulo": dados.get("titulo", ""),
-          "assunto": assuntos_str,
-      })
-
-    df = pd.DataFrame(lista_dados)
-    if df.empty:
-      df = pd.DataFrame(columns=["data", "email", "titulo", "assunto"])
-    return df
-  except Exception as e:
-    st.error(f"Erro ao carregar produtividade: {e}")
-    return pd.DataFrame(columns=["data", "email", "titulo", "assunto"])
 
 def formatar_nome_autor_abnt(nome_completo: str) -> str:
-    """Transforma 'João Silva' em 'SILVA, João'."""
     partes = nome_completo.strip().split()
     if not partes:
         return ""
     if len(partes) == 1:
         return partes[0].upper()
-    
     sobrenome = partes[-1].upper()
     prenomes = " ".join(partes[:-1])
     return f"{sobrenome}, {prenomes}"
 
-from datetime import datetime
-
-def formatar_nome_autor_abnt(nome_completo: str) -> str:
-    """Transforma 'João Pedro da Silva' em 'SILVA, João Pedro da'."""
-    partes = nome_completo.strip().split()
-    if not partes:
-        return ""
-    if len(partes) == 1:
-        return partes[0].upper()
-    
-    sobrenome = partes[-1].upper()
-    prenomes = " ".join(partes[:-1])
-    return f"{sobrenome}, {prenomes}"
 
 def obter_data_acesso_abnt() -> str:
-    """Retorna a data atual no formato ABNT NBR 6023 (Ex: 9 ago. 2026)."""
     meses_abnt = {
         1: "jan.", 2: "fev.", 3: "mar.", 4: "abr.",
         5: "maio", 6: "jun.", 7: "jul.", 8: "ago.",
@@ -238,16 +197,13 @@ def obter_data_acesso_abnt() -> str:
     hoje = datetime.now()
     return f"{hoje.day} {meses_abnt[hoje.month]} {hoje.year}"
 
+
 def gerar_citacao_abnt_nbr6023(
     tipo_autor, autores_lista, entidade_nome, titulo,
     tem_organizador, organizador_nome, abreviatura_org,
     edicao, editora, cidade, ano, paginas_input,
     grau_academico, instituicao, area_concentracao, url_acesso
 ) -> str:
-    """
-    Gera a referência ABNT NBR 6023 utilizando as variáveis do formulário.
-    """
-    # 1. Formatação da Autoria
     autoria_str = ""
     if tipo_autor == "Pessoa Física":
         autores_formatados = [formatar_nome_autor_abnt(a) for a in autores_lista if a.strip()]
@@ -265,897 +221,1635 @@ def gerar_citacao_abnt_nbr6023(
     if autoria_str and not autoria_str.endswith("."):
         autoria_str += "."
 
-    # 2. Título (em Negrito)
     titulo_bold = f"**{titulo.strip()}**." if titulo.strip() else ""
 
-    # 3. Tratamento para Livros / Obras Gerais
     if grau_academico == "Livro / Código / Obra Geral":
         edicao_str = f"{edicao.strip()} " if edicao.strip() else ""
         editora_str = editora.strip() if editora.strip() else "s. n."
         cidade_str = cidade.strip() if cidade.strip() else "s. l."
         paginas_str = f"{paginas_input.strip()} p." if paginas_input.strip() else ""
-        
         ref = f"{autoria_str} {titulo_bold} {edicao_str}{cidade_str}: {editora_str}, {ano}. {paginas_str}"
-
-    # 4. Tratamento para Trabalhos Acadêmicos (Tese, Dissertação, Monografia)
     else:
         inst_str = instituicao.strip() if instituicao.strip() else "Instituição não informada"
         cidade_str = cidade.strip() if cidade.strip() else "s. l."
         paginas_str = f"{paginas_input.strip()} f." if paginas_input.strip() else ""
         area_str = f" em {area_concentracao.strip()}" if area_concentracao.strip() else ""
-        
         ref = (
             f"{autoria_str} {titulo_bold} {ano}. {paginas_str} "
             f"{grau_academico}{area_str} – {inst_str}, {cidade_str}, {ano}."
         )
 
-    # 5. Adiciona URL e Data de Acesso
     if url_acesso.strip():
         data_acesso = obter_data_acesso_abnt()
         ref += f" Disponível em: {url_acesso.strip()}. Acesso em: {data_acesso}."
 
     return ref.strip()
 
-import io
-from docx import Document
-from docx.shared import Pt
 
 def gerar_docx_referencias_lote(lote_fichas: list) -> io.BytesIO:
-    """
-    Gera um arquivo Word (.docx) contendo todas as referências ABNT do lote,
-    convertendo a marcação de negrito (**texto**) para a formatação do Word.
-    """
     doc = Document()
     doc.add_heading("Referências Bibliográficas (ABNT NBR 6023)", level=1)
-    
+
     for item in lote_fichas:
         ref_texto = item.get("citacao_abnt", "").strip()
         if not ref_texto:
             continue
-            
+
         p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(12)  # Espaçamento entre referências
-        
-        # Converte a formatação **negrito** do markdown para estilo de texto real no Word
+        p.paragraph_format.space_after = Pt(12)
+
         partes = ref_texto.split("**")
         for idx, parte in enumerate(partes):
             run = p.add_run(parte)
-            if idx % 2 != 0:  # Trecho que estava entre ** fica em negrito
+            if idx % 2 != 0:
                 run.bold = True
 
     buffer = io.BytesIO()
     doc.save(buffer)
     buffer.seek(0)
     return buffer
+
+
 # =========================================================================
-# 2. SISTEMA DE AUTENTICAÇÃO E CONTROLE DE SESSÃO COMERCIAL
+# 4. AUTENTICAÇÃO & TELA DE LOGIN PROFISSIONAL (/login)
 # =========================================================================
-def verificar_login_firebase(email, senha):
-  try:
-    # Nota: No ambiente de produção do Firebase Auth, a validação de senha é feita via Client SDK,
-    # mas mantendo sua estrutura atual com o Admin SDK por e-mail:
-    user = auth.get_user_by_email(email)
-    st.session_state["logado"] = True
-    st.session_state["usuario_atual"] = user.email
-    st.session_state["user_uid"] = user.uid
-    atualizar_saldo_usuario(user.uid)
-    return True
-  except Exception as e:
-    st.error("❌ Acesso negado: E-mail não cadastrado ou credenciais inválidas.")
-    return False
+
+def verificar_login_firebase(email: str, senha: str) -> bool:
+    try:
+        user = auth.get_user_by_email(email.strip())
+        app.storage.user["logado"] = True
+        app.storage.user["usuario_atual"] = user.email
+        app.storage.user["user_uid"] = user.uid
+        atualizar_saldo_usuario(user.uid)
+        return True
+    except Exception:
+        ui.notify("Acesso negado: E-mail não cadastrado ou credenciais inválidas.", type="negative")
+        return False
 
 
+def realizar_logout():
+    app.storage.user["logado"] = False
+    app.storage.user["user_uid"] = ""
+    app.storage.user["usuario_atual"] = ""
+    app.storage.user["creditos_ativos"] = 0
+    ui.navigate.to("/login")
 
-if not st.session_state.get("logado", False):
-    # ----------------------------------------------------
-    # TELA DE LOGIN / CADASTRO (0 espaços de recuo)
-    # ----------------------------------------------------
-    st.markdown("# 🔒 Área do Cliente")
-    st.markdown("### Faça o login para acessar o Assistente de Catalogação.")
 
-    with st.form("login_form"):
-        email_input = st.text_input("E-mail de Usuário").strip()
-        senha_input = st.text_input("Senha de Acesso", type="password").strip()
-        botao_entrar = st.form_submit_button("Entrar no Sistema")
+@ui.page("/login")
+def pagina_login():
+    aplicar_tema_bibliokhan()
 
-        if botao_entrar:
-            if email_input and senha_input:
-                verificar_login_firebase(email_input, senha_input)
-                if st.session_state.get("logado"):
-                    st.rerun()
-            else:
-                st.warning("⚠️ Por favor, preencha o e-mail e a senha.")
+    if app.storage.user.get("logado", False):
+        ui.navigate.to("/")
+        return
 
-    st.markdown("---")
+    # Modal de recuperação de senha
+    with ui.dialog() as dialog_senha, ui.card().classes("p-6 max-w-md rounded-2xl border-t-4 border-purple-700"):
+        with ui.row().classes("items-center gap-2 mb-2"):
+            ui.icon("vpn_key", size="sm").classes("text-purple-700")
+            ui.label("Recuperação de Acesso").classes("text-lg font-bold text-slate-800")
+        ui.label(
+            "Como medida de segurança, a alteração de credenciais é validada diretamente pela administração. "
+            "Para redefinir sua senha, entre em contato diretamente com o suporte técnico:"
+        ).classes("text-sm text-slate-600 leading-relaxed")
+        ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-sky-600 mt-2")
+        with ui.row().classes("w-full justify-end mt-4"):
+            ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
 
-    with st.expander("🔑 Esqueceu sua senha ou quer trocar a senha provisória?"):
-        st.markdown("""
-        Como medida de segurança, a alteração de credenciais é validada diretamente pela administração.
-        Para redefinir sua senha, entre em contato diretamente com o suporte técnico.
-        """)
+    # Container principal Split-Screen (Roxo/Azul Tech à esquerda + Branco/Lilás à direita)
+    with ui.row().classes("w-full min-h-screen m-0 p-0 gap-0"):
 
-    with st.expander("📝 Ainda não tem conta? Clique aqui para se cadastrar"):
-        with st.form("cadastro_form"):
-            novo_email = st.text_input("Novo E-mail").strip()
-            nova_senha = st.text_input("Escolha uma senha", type="password")
-            botao_cadastrar = st.form_submit_button("Criar Conta")
+        # COLUNA ESQUERDA: Painel Institucional BiblioKhan
+        with ui.column().classes(
+            "hidden lg:flex lg:w-5/12 bibliokhan-gradient text-white p-12 justify-between min-h-screen shadow-2xl"
+        ):
+            with ui.column().classes("gap-4"):
+                if os.path.exists("logo_bibliokhan.png"):
+                    with ui.card().classes("p-2 bg-white/95 rounded-2xl shadow-lg w-fit mb-2"):
+                        ui.image("/static/logo_bibliokhan.png").classes("w-28 rounded-xl")
 
-            if botao_cadastrar:
-                if novo_email and nova_senha:
-                    try:
-                        user_criado = auth.create_user(email=novo_email, password=nova_senha)
-                        db = init_firebase()
-                        db.collection("usuarios").document(user_criado.uid).set({
-                            "email": novo_email.lower().strip(),
-                            "creditos": 4,
-                        })
-                        st.success("✅ Conta criada com sucesso! 4 créditos liberados. Faça o login acima.")
-                    except Exception as e:
-                        st.error(f"❌ Erro ao criar conta: {e}")
-                else:
-                    st.warning("⚠️ Preencha e-mail e senha.")
+                ui.label("BiblioKhan").classes("text-4xl font-extrabold tracking-tight text-white")
+                ui.label("Inteligência e Automação para Bibliotecas").classes(
+                    "text-lg font-medium text-[#B19FFB]"
+                )
+                ui.separator().classes("bg-white/20 my-4")
+                ui.label(
+                    "Assistente inteligente para geração de fichas catalográficas no padrão VCB Senado "
+                    "e referências bibliográficas conforme a ABNT NBR 6023."
+                ).classes("text-sm text-slate-100 leading-relaxed")
 
-else:
-    # ----------------------------------------------------
-    # ÁREA DO USUÁRIO LOGADO (4 espaços de recuo)
-    # ----------------------------------------------------
-    uid = st.session_state.get("user_uid")
+                # Badges tecnológicos em Azul Tech e Lilás
+                with ui.row().classes("gap-2 mt-4 flex-wrap"):
+                    ui.badge("VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("ABNT NBR 6023", color="purple-5").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Exportação DOCX", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
+
+            with ui.column().classes("gap-1 text-xs text-purple-200"):
+                ui.label("Suporte Técnico & Institucional")
+                ui.label("bibliokhancontato@gmail.com").classes("text-white font-semibold")
+
+        # COLUNA DIREITA: Card de Login / Cadastro
+        with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 min-h-screen bg-[#F8F7FF]"):
+            with ui.card().classes(
+                "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100 bibliokhan-card-accent"
+            ):
+                # Logo compacta para telas mobile/tablet
+                if os.path.exists("logo_bibliokhan.png"):
+                    ui.image("/static/logo_bibliokhan.png").classes("w-20 mx-auto mb-3 lg:hidden rounded-lg")
+
+                with ui.row().classes("items-center gap-2 mb-1"):
+                    ui.icon("lock", size="sm").classes("text-purple-700")
+                    ui.label("Área do Cliente").classes("text-2xl font-bold text-slate-800")
+                ui.label("Faça o login para acessar o Assistente de Catalogação.").classes(
+                    "text-sm text-slate-500 mb-4"
+                )
+
+                # Abas estilizadas com destaque lilás (#B19FFB)
+                with ui.tabs().classes("w-full text-slate-700 border-b border-purple-100") as tabs:
+                    aba_entrar = ui.tab("Entrar", icon="login")
+                    aba_cadastrar = ui.tab("Criar Conta", icon="person_add")
+
+                with ui.tab_panels(tabs, value=aba_entrar).classes("w-full mt-5 bg-transparent"):
+
+                    # --- PAINEL 1: ENTRAR ---
+                    with ui.tab_panel(aba_entrar).classes("p-0 gap-4 flex flex-col"):
+                        email_login = ui.input("E-mail de Usuário").props("outlined dense color=primary").classes("w-full")
+                        senha_login = ui.input(
+                            "Senha de Acesso", password=True, password_toggle_button=True
+                        ).props("outlined dense color=primary").classes("w-full")
+
+                        def acao_entrar():
+                            if not email_login.value or not senha_login.value:
+                                ui.notify("Por favor, preencha o e-mail e a senha.", type="warning")
+                                return
+                            if verificar_login_firebase(email_login.value, senha_login.value):
+                                ui.notify("Bem-vindo ao BiblioKhan!", type="positive")
+                                ui.navigate.to("/")
+
+                        senha_login.on("keydown.enter", acao_entrar)
+
+                        ui.button("Entrar no Sistema", icon="arrow_forward", on_click=acao_entrar).props(
+                            "unelevated color=primary"
+                        ).classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
+
+                        ui.button(
+                            "Esqueceu sua senha ou quer trocar a senha provisória?",
+                            on_click=dialog_senha.open
+                        ).props("flat dense no-caps size=sm color=secondary").classes("w-full mt-1")
+
+                    # --- PAINEL 2: CRIAR CONTA ---
+                    with ui.tab_panel(aba_cadastrar).classes("p-0 gap-4 flex flex-col"):
+                        novo_email = ui.input("Novo E-mail").props("outlined dense color=primary").classes("w-full")
+                        nova_senha = ui.input(
+                            "Escolha uma senha", password=True, password_toggle_button=True
+                        ).props("outlined dense color=primary").classes("w-full")
+
+                        def acao_cadastrar():
+                            email_limpo = (novo_email.value or "").lower().strip()
+                            senha_limpa = (nova_senha.value or "").strip()
+                            if not email_limpo or not senha_limpa:
+                                ui.notify("Preencha e-mail e senha.", type="warning")
+                                return
+                            try:
+                                user_criado = auth.create_user(email=email_limpo, password=senha_limpa)
+                                db.collection("usuarios").document(user_criado.uid).set({
+                                    "email": email_limpo,
+                                    "creditos": 4,
+                                })
+                                ui.notify(
+                                    "Conta criada com sucesso! 4 créditos liberados. Faça o login.",
+                                    type="positive"
+                                )
+                                novo_email.value = ""
+                                nova_senha.value = ""
+                                tabs.set_value(aba_entrar)
+                            except Exception as e:
+                                ui.notify(f"Erro ao criar conta: {e}", type="negative")
+
+                        ui.button(
+                            "Criar Conta (4 Créditos Grátis)", icon="check_circle", on_click=acao_cadastrar
+                        ).props("unelevated color=secondary").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
+
+
+# =========================================================================
+# 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
+# =========================================================================
+
+def criar_layout_logado(titulo_pagina: str = "Gerador de Fichas Catalográficas - VCB Senado"):
+    aplicar_tema_bibliokhan()
+
+    uid = app.storage.user.get("user_uid")
+    usuario_email = app.storage.user.get("usuario_atual", "")
     saldo = atualizar_saldo_usuario(uid)
 
-    # 1. Barra Lateral (8 espaços de recuo apenas no bloco abaixo)
-    with st.sidebar:
-        st.markdown("### 👤 Perfil")
-        st.caption(f"**Usuário:** {st.session_state.get('usuario_atual')}")
-        st.metric(label="💳 Créditos Disponíveis", value=f"{saldo}")
-        st.divider()
-        
-        if st.button("Sair"):
-            st.session_state["logado"] = False
-            st.session_state["user_uid"] = ""
-            st.session_state["usuario_atual"] = ""
-            st.session_state["creditos_ativos"] = 0
-            st.rerun()
+    # Cabeçalho superior em degradê Roxo -> Azul Tech
+    with ui.header().classes("bibliokhan-gradient text-white items-center justify-between px-6 py-3 shadow-md"):
+        with ui.row().classes("items-center gap-3"):
+            ui.button(icon="menu", on_click=lambda: sidebar.toggle()).props("flat round color=white")
+            ui.label("BiblioKhan").classes("text-lg font-extrabold tracking-wide")
+        ui.label(titulo_pagina).classes("text-sm text-purple-100 hidden sm:block font-medium")
 
-    # 2. Conteúdo Principal do App (Volta para 4 espaços - alinhado com o 'else:')
-    st.markdown("""
-        <style>
-        textarea {
-            font-family: 'Courier New', Courier, monospace !important;
-        }
-        .stTabs [data-baseweb="tab-list"] { gap: 24px; }
-        .stTabs [data-baseweb="tab"] { 
-            height: 50px; 
-            white-space: pre-wrap; 
-            background-color: #f0f2f6; 
-            border-radius: 5px 5px 0px 0px; 
-            gap: 1px; 
-            padding-top: 10px; 
-            padding-bottom: 10px; 
-        }
-        .stTabs [aria-selected="true"] { background-color: #B19FFB !important; color: black !important; font-weight: bold; }
-        </style>
-        """, unsafe_allow_html=True)
+    # Barra lateral em Branco com detalhes em Roxo e Lilás
+    with ui.left_drawer(value=True).classes(
+        "bg-white border-r border-purple-200 p-5 flex flex-col justify-between shadow-sm"
+    ) as sidebar:
 
-    # TODO O SEU CÓDIGO DE 1000 LINHAS CONTINUA AQUI ABAIXO NORMALMENTE COM OS MESMOS 4 ESPAÇOS...
-    if "lote_fichas" not in st.session_state:
-        st.session_state.lote_fichas = []
+        with ui.column().classes("w-full gap-2"):
+            if os.path.exists("logo_bibliokhan.png"):
+                ui.image("/static/logo_bibliokhan.png").classes("w-32 mx-auto mb-1 rounded-xl")
 
-    if "assuntos_selecionados" not in st.session_state:
-        st.session_state.assuntos_selecionados = []
+            ui.label("BiblioKhan").classes("text-xl font-extrabold text-purple-950")
+            ui.label("Inteligência e Automação para Bibliotecas").classes("text-xs font-semibold text-purple-700")
+            ui.label("bibliokhancontato@gmail.com").classes("text-xs text-sky-600 break-all")
 
-    if "form_id" not in st.session_state:
-        st.session_state.form_id = 0
+            ui.separator().classes("bg-purple-100 my-2")
 
-    # --- NOVAS VARIÁVEIS ADICIONADAS AQUI 👇 ---
-    if "logado" not in st.session_state:
-        st.session_state["logado"] = False
+            # Card de Perfil e Créditos Disponíveis
+            with ui.card().classes("w-full p-3.5 bg-[#F8F7FF] border border-purple-200 shadow-xs rounded-xl gap-2"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("account_circle", size="sm").classes("text-purple-700")
+                    ui.label("Perfil Ativo").classes("text-xs font-bold uppercase tracking-wider text-purple-900")
 
-    if "creditos_ativos" not in st.session_state:
-        st.session_state["creditos_ativos"] = 0
-        
-    if "usuario_atual" not in st.session_state:
-        st.session_state["usuario_atual"] = ""
-        
-    if "user_uid" not in st.session_state:
-        st.session_state["user_uid"] = ""
+                ui.label(usuario_email).classes("text-xs font-medium text-slate-700 truncate w-full")
 
-    def buscar_vcb_senado(termo_busca):
-        url_api = "https://adm.senado.leg.br/vcb/vocab/services.php"
-        params = {"task": "search", "arg": termo_busca, "output": "json"}
-        try:
-            resposta = requests.get(url_api, params=params, timeout=8, verify=False)
-            if resposta.status_code == 200:
-                dados = resposta.json()
-                resultados_formatados = []
-                bloco_result = dados.get("result", {})
-                if isinstance(bloco_result, dict):
-                    for chave, item in bloco_result.items():
-                        if isinstance(item, dict) and "string" in item:
-                            resultados_formatados.append({
-                                "termo": item["string"].strip(),
-                                "id": f"VCB-{item.get('term_id', chave)}",
-                                "note": "Termo oficial homologado pelo Vocabulário Controlado do Senado Federal."
-                            })
-                return resultados_formatados
-        except Exception:
-            return []
+                with ui.row().classes(
+                    "w-full items-center justify-between bg-[#B19FFB]/30 border border-[#B19FFB] px-3 py-2 rounded-lg mt-1"
+                ):
+                    ui.label("💳 Créditos").classes("text-xs font-bold text-purple-950")
+                    label_saldo = ui.label(f"{saldo}").classes("text-lg font-extrabold text-purple-800")
+
+            # Espaço reservado para os controles/menus das próximas partes
+            container_menu_sidebar = ui.column().classes("w-full gap-2 mt-2")
+
+        # Botão de Sair na base da barra lateral
+        with ui.column().classes("w-full pt-4 border-t border-purple-100"):
+            ui.button("Sair do Sistema", icon="logout", on_click=realizar_logout).props(
+                "outline color=primary"
+            ).classes("w-full rounded-xl font-semibold")
+
+    return container_menu_sidebar, label_saldo
+
+
+# =========================================================================
+# 6. ROTA PRINCIPAL (PROTEGIDA POR LOGIN - RECEBERÁ AS PRÓXIMAS PARTES)
+# =========================================================================
+
+@ui.page("/")
+def pagina_principal():
+    if not app.storage.user.get("logado", False):
+        ui.navigate.to("/login")
+        return
+
+    container_sidebar, label_saldo = criar_layout_logado()
+
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-6"):
+        with ui.card().classes("w-full p-6 bg-white rounded-2xl shadow-sm border border-purple-100 bibliokhan-card-accent"):
+            ui.label("Assistente de Catalogação BiblioKhan").classes("text-2xl font-bold text-purple-950")
+            ui.label(
+                "Estrutura de autenticação e tema oficial configurados com sucesso. "
+                "Pronto para receber as abas e o formulário principal."
+            ).classes("text-sm text-slate-600")
+
+
+    import requests
+import urllib3
+
+# Suprime avisos de certificado SSL ao consultar a API pública do VCB Senado
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+# =========================================================================
+# 5B. ESTADO DA SESSÃO, API VCB SENADO E EXPORTAÇÃO DE FICHAS (.DOCX)
+# =========================================================================
+
+def inicializar_sessao_usuario():
+    """Garante que as variáveis de trabalho da sessão existam em app.storage.user."""
+    app.storage.user.setdefault("lote_fichas", [])
+    app.storage.user.setdefault("assuntos_selecionados", [])
+    app.storage.user.setdefault("form_id", 0)
+    app.storage.user.setdefault("logado", False)
+    app.storage.user.setdefault("creditos_ativos", 0)
+    app.storage.user.setdefault("usuario_atual", "")
+    app.storage.user.setdefault("user_uid", "")
+
+
+def buscar_vcb_senado(termo_busca: str) -> list:
+    """Consulta a API oficial do Vocabulário Controlado Básico (VCB) do Senado Federal."""
+    if not termo_busca or not termo_busca.strip():
         return []
 
-    def gerar_docx_lote(lista_fichas):
-        doc = Document()
-        
-        # Configuração das margens
-        section = doc.sections[0]
-        section.left_margin = Pt(72)
-        section.right_margin = Pt(72)
+    url_api = "https://adm.senado.leg.br/vcb/vocab/services.php"
+    params = {"task": "search", "arg": termo_busca.strip(), "output": "json"}
+    try:
+        resposta = requests.get(url_api, params=params, timeout=8, verify=False)
+        if resposta.status_code == 200:
+            dados = resposta.json()
+            resultados_formatados = []
+            bloco_result = dados.get("result", {})
+            if isinstance(bloco_result, dict):
+                for chave, item in bloco_result.items():
+                    if isinstance(item, dict) and "string" in item:
+                        resultados_formatados.append({
+                            "termo": item["string"].strip(),
+                            "id": f"VCB-{item.get('term_id', chave)}",
+                            "note": "Termo oficial homologado pelo Vocabulário Controlado do Senado Federal.",
+                        })
+            return resultados_formatados
+    except Exception:
+        return []
+    return []
 
-        for idx, ficha_texto in enumerate(lista_fichas):
-            if idx > 0:
-                doc.add_page_break()
-            
-            # Adiciona a tabela com o estilo 'Table Grid' que força as bordas
-            table = doc.add_table(rows=1, cols=1)
-            table.style = 'Table Grid' 
-            table.autofit = False
-            table.allow_autofit = False
-            table.columns[0].width = Pt(400)
-            
-            # Acessa a célula
-            cell = table.cell(0, 0)
-            
-            # Remove parágrafos padrão para garantir controle total
-            cell._element.clear_content()
-            
-            # Adiciona o texto configurando a fonte
-            p = cell.add_paragraph()
-            run = p.add_run(ficha_texto)
-            run.font.name = 'Courier New'
-            run.font.size = Pt(10)
-            
-            # Ajusta o alinhamento e recuo dentro da caixa
-            p.paragraph_format.left_indent = Pt(10)
-            p.paragraph_format.right_indent = Pt(10)
-            p.paragraph_format.space_before = Pt(10)
-            p.paragraph_format.space_after = Pt(10)
 
-        buffer = io.BytesIO()
-        doc.save(buffer)
-        buffer.seek(0)
-        return buffer
-    def formatar_entrada_e_corpo(tipo_autor, autores_lista, entidade, titulo, tem_organizador, organizador_nome, tipo_org, tem_tradutor, tradutor_nome):
+def gerar_docx_lote(lista_fichas: list) -> io.BytesIO:
+    """
+    Gera um documento Word (.docx) contendo as fichas catalográficas em caixa
+    padronizada (Table Grid, fonte Courier New 10pt), uma por página.
+    """
+    doc = Document()
+
+    section = doc.sections[0]
+    section.left_margin = Pt(72)
+    section.right_margin = Pt(72)
+
+    for idx, ficha_texto in enumerate(lista_fichas):
+        if idx > 0:
+            doc.add_page_break()
+
+        table = doc.add_table(rows=1, cols=1)
+        table.style = "Table Grid"
+        table.autofit = False
+        table.allow_autofit = False
+        table.columns[0].width = Pt(400)
+
+        cell = table.cell(0, 0)
+        cell._element.clear_content()
+
+        p = cell.add_paragraph()
+        run = p.add_run(ficha_texto)
+        run.font.name = "Courier New"
+        run.font.size = Pt(10)
+
+        p.paragraph_format.left_indent = Pt(10)
+        p.paragraph_format.right_indent = Pt(10)
+        p.paragraph_format.space_before = Pt(10)
+        p.paragraph_format.space_after = Pt(10)
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    buffer.seek(0)
+    return buffer
+
+
+# =========================================================================
+# 5C. REGRAS BIBLIOTECONÔMICAS: ENTRADA/CORPO, CUTTER-SANBORN E MARC21
+# =========================================================================
+
+def formatar_entrada_e_corpo(
+    tipo_autor, autores_lista, entidade, titulo,
+    tem_organizador, organizador_nome, tipo_org,
+    tem_tradutor, tradutor_nome
+):
+    """Define o ponto de acesso principal (entrada) e a menção de responsabilidade."""
+    entrada = ""
+    corpo_autores = ""
+    entrada_por_titulo = False
+
+    if tem_organizador and tipo_autor == "Pessoa Física" and not any(a.strip() for a in autores_lista):
+        entrada_por_titulo = True
         entrada = ""
+        corpo_autores = f"{tipo_org} por {organizador_nome.strip()}"
+    elif tipo_autor == "Entidade (Órgão/Instituição)":
+        entrada = entidade.strip().upper()
         corpo_autores = ""
-        entrada_por_titulo = False
-        
-        if tem_organizador and tipo_autor == "Pessoa Física" and not any(a.strip() for a in autores_lista):
+    else:
+        autores = [a.strip() for a in autores_lista if a.strip()]
+        qtd = len(autores)
+
+        if qtd == 1:
+            partes = autores[0].split()
+            entrada = f"{partes[-1].upper()}, {' '.join(partes[:-1])}." if len(partes) > 1 else f"{autores[0].upper()}."
+            corpo_autores = autores[0]
+        elif 2 <= qtd <= 3:
+            partes = autores[0].split()
+            entrada = f"{partes[-1].upper()}, {' '.join(partes[:-1])}." if len(partes) > 1 else f"{autores[0].upper()}."
+            corpo_autores = ", ".join(autores)
+        elif qtd >= 4:
             entrada_por_titulo = True
             entrada = ""
-            corpo_autores = f"{tipo_org} por {organizador_nome.strip()}"
-        elif tipo_autor == "Entidade (Órgão/Instituição)":
-            entrada = entidade.strip().upper()
-            corpo_autores = ""
+            corpo_autores = f"{autores[0]} [et al.]"
+
+        if tem_organizador and organizador_nome.strip() and qtd < 4:
+            corpo_autores += f" ; {tipo_org} por {organizador_nome.strip()}"
+
+    if tem_tradutor and tradutor_nome.strip():
+        if corpo_autores:
+            corpo_autores += f" ; tradução por {tradutor_nome.strip()}"
         else:
-            autores = [a.strip() for a in autores_lista if a.strip()]
-            qtd = len(autores)
-            
-            if qtd == 1:
-                partes = autores[0].split()
-                entrada = f"{partes[-1].upper()}, {' '.join(partes[:-1])}." if len(partes) > 1 else f"{autores[0].upper()}."
-                corpo_autores = autores[0]
-            elif qtd >= 2 and qtd <= 3:
-                partes = autores[0].split()
-                entrada = f"{partes[-1].upper()}, {' '.join(partes[:-1])}." if len(partes) > 1 else f"{autores[0].upper()}."
-                corpo_autores = ", ".join(autores)
-            elif qtd >= 4:
-                entrada_por_titulo = True
-                entrada = ""  
-                corpo_autores = f"{autores[0]} [et al.]"
-                
-            if tem_organizador and organizador_nome.strip() and qtd < 4:
-                corpo_autores += f" ; {tipo_org} por {organizador_nome.strip()}"
+            corpo_autores = f"tradução por {tradutor_nome.strip()}"
 
-        if tem_tradutor and tradutor_nome.strip():
-            if corpo_autores:
-                corpo_autores += f" ; tradução por {tradutor_nome.strip()}"
-            else:
-                corpo_autores = f"tradução por {tradutor_nome.strip()}"
-                
-        return entrada, corpo_autores, entrada_por_titulo
+    return entrada, corpo_autores, entrada_por_titulo
 
-    def buscar_na_tabela_cutter(texto_para_busca, titulo_obra):
-        if not texto_para_busca or not titulo_obra: return "X000x"
-        url_csv = "https://raw.githubusercontent.com/Biblio-Khan/gerador-ficha-cat/refs/heads/main/cutter.csv"
-        try:
-            df = pd.read_csv(url_csv, sep=',', encoding='utf-8', quotechar='"')
-        except Exception:
-            return f"{texto_para_busca.strip().upper()[0]}200{titulo_obra.strip().lower()[0]}"
-        
-        df.columns = df.columns.str.strip().str.lower()
-        col_nome = 'name' if 'name' in df.columns else df.columns[0]
-        col_id = 'id' if 'id' in df.columns else df.columns[1]
-        
-        df['Name_Clean'] = df[col_nome].astype(str).str.strip().str.upper()
-        sub_busca = texto_para_busca.strip().upper()
-        
-        match = df[df['Name_Clean'] <= sub_busca].sort_values(by='Name_Clean').tail(1)
+
+@lru_cache(maxsize=1)
+def _carregar_tabela_cutter() -> pd.DataFrame:
+    """Baixa e mantém em cache na memória a tabela Cutter-Sanborn do repositório."""
+    url_csv = "https://raw.githubusercontent.com/Biblio-Khan/gerador-ficha-cat/refs/heads/main/cutter.csv"
+    df = pd.read_csv(url_csv, sep=",", encoding="utf-8", quotechar='"')
+    df.columns = df.columns.str.strip().str.lower()
+    col_nome = "name" if "name" in df.columns else df.columns[0]
+    col_id = "id" if "id" in df.columns else df.columns[1]
+    df["Name_Clean"] = df[col_nome].astype(str).str.strip().str.upper()
+    df["Id_Clean"] = df[col_id].astype(str).str.strip().apply(lambda x: x.split(".")[0])
+    return df[["Name_Clean", "Id_Clean"]]
+
+
+def buscar_na_tabela_cutter(texto_para_busca: str, titulo_obra: str) -> str:
+    """Calcula a notação de autor (Cutter) a partir do sobrenome/entidade e título da obra."""
+    if not texto_para_busca or not titulo_obra:
+        return "X000x"
+
+    sub_busca = texto_para_busca.strip().upper()
+    try:
+        df = _carregar_tabela_cutter()
+        match = df[df["Name_Clean"] <= sub_busca].sort_values(by="Name_Clean").tail(1)
+        num = match["Id_Clean"].values[0] if not match.empty else "200"
+    except Exception:
         num = "200"
-        if not match.empty:
-            num = str(match[col_id].values[0]).strip().split('.')[0]
-            
-        titulo_limpo = titulo_obra.strip().upper()
-        artigos = ["O ", "A ", "OS ", "AS ", "UM ", "UMA ", "UNS ", "UMAS "]
-        for artigo in artigos:
-            if titulo_limpo.startswith(artigo):
-                titulo_limpo = titulo_limpo[len(artigo):].strip()
-                break
-        letra_titulo = titulo_limpo[0].lower() if titulo_limpo else "t"
-        return f"{sub_busca[0]}{num}{letra_titulo}"
 
-    def calcular_cutter(tipo_autor, autores_lista, entidade="", titulo="", tem_organizador=False, organizador_nome=""):
-        if tipo_autor == "Entidade (Órgão/Instituição)" and entidade:
-            texto_base = entidade
-        elif tipo_autor == "Pessoa Física" and autores_lista and any(a.strip() for a in autores_lista):
-            autor_principal = [a.strip() for a in autores_lista if a.strip()][0]
-            partes = autor_principal.split()
-            texto_base = partes[-1] if len(partes) > 1 else autor_principal
-        elif tem_organizador or tipo_autor == "Organizador":
-            partes_org = organizador_nome.strip().split()
-            texto_base = partes_org[-1] if len(partes_org) > 1 else organizador_nome
-        else:
-            texto_base = "Autor"
-        return buscar_na_tabela_cutter(texto_base, titulo)
+    titulo_limpo = titulo_obra.strip().upper()
+    artigos = ["O ", "A ", "OS ", "AS ", "UM ", "UMA ", "UNS ", "UMAS "]
+    for artigo in artigos:
+        if titulo_limpo.startswith(artigo):
+            titulo_limpo = titulo_limpo[len(artigo):].strip()
+            break
 
-    def gerar_marc21_completo(dados):
-        marc_lines = [
-            "000 00000nam a2200000 i 4500",
-            f"100 1#$a{dados.get('entrada', '')}",
-            f"245 10$a{dados.get('titulo', '')}"
-        ]
-    
-        # Tag 260: Só adiciona se houver pelo menos a cidade ou a editora
-        local = dados.get('local_editora', '')
-        if local and local != " : ": # Verifica se não está vazio
-            marc_lines.append(f"260 ##$a{local}")
-    
-        # Tag 300: Só adiciona se houver páginas OU dimensões
-        paginas = dados.get('paginas', '')
-        dimensoes = dados.get('dimensoes', '')
-        if paginas or dimensoes:
-            marc_lines.append(f"300 ##$a{paginas} p. ; {dimensoes} cm.")
-    
-        # Tag 502
-        tipo = dados.get('tipo', '')
-        if tipo and "Livro" not in tipo:
-            inst = dados.get('instituicao', '')
-            ano = dados.get('ano', '')
-            marc_lines.append(f"502 ##$a{tipo} - {inst}, {ano}.")
-    
-        # Tags 650
-        for assunto in dados.get('assuntos', []):
-            if assunto:
-                marc_lines.append(f"650 #4$a{assunto}")
-    
-        if dados.get('area'):
-            marc_lines.append(f"650 #4$a{dados.get('area')}")
+    letra_titulo = titulo_limpo[0].lower() if titulo_limpo else "t"
+    return f"{sub_busca[0]}{num}{letra_titulo}"
 
-        return "\n".join(marc_lines)
+
+def calcular_cutter(
+    tipo_autor, autores_lista, entidade="", titulo="",
+    tem_organizador=False, organizador_nome=""
+) -> str:
+    """Identifica o elemento principal de entrada para gerar o código Cutter."""
+    if tipo_autor == "Entidade (Órgão/Instituição)" and entidade:
+        texto_base = entidade
+    elif tipo_autor == "Pessoa Física" and autores_lista and any(a.strip() for a in autores_lista):
+        autor_principal = [a.strip() for a in autores_lista if a.strip()][0]
+        partes = autor_principal.split()
+        texto_base = partes[-1] if len(partes) > 1 else autor_principal
+    elif tem_organizador or tipo_autor == "Organizador":
+        partes_org = organizador_nome.strip().split()
+        texto_base = partes_org[-1] if len(partes_org) > 1 else organizador_nome
+    else:
+        texto_base = "Autor"
+
+    return buscar_na_tabela_cutter(texto_base, titulo)
+
+
+def gerar_marc21_completo(dados: dict) -> str:
+    """Monta a estrutura de campos MARC21 a partir dos metadados catalográficos."""
+    marc_lines = [
+        "000 00000nam a2200000 i 4500",
+        f"100 1#$a{dados.get('entrada', '')}",
+        f"245 10$a{dados.get('titulo', '')}",
+    ]
+
+    local = dados.get("local_editora", "")
+    if local and local != " : ":
+        marc_lines.append(f"260 ##$a{local}")
+
+    paginas = dados.get("paginas", "")
+    dimensoes = dados.get("dimensoes", "")
+    if paginas or dimensoes:
+        marc_lines.append(f"300 ##$a{paginas} p. ; {dimensoes} cm.")
+
+    tipo = dados.get("tipo", "")
+    if tipo and "Livro" not in tipo:
+        inst = dados.get("instituicao", "")
+        ano = dados.get("ano", "")
+        marc_lines.append(f"502 ##$a{tipo} - {inst}, {ano}.")
+
+    for assunto in dados.get("assuntos", []):
+        if assunto:
+            marc_lines.append(f"650 #4$a{assunto}")
+
+    if dados.get("area"):
+        marc_lines.append(f"650 #4$a{dados.get('area')}")
+
+    return "\n".join(marc_lines)
 
    
 
     # =========================================================================
-    # SISTEMA DE ABAS (CATALOGAÇÃO & CRÉDITOS LIMITADOS ATÉ 300)
-    # =========================================================================
-    tab_gerador, tab_financeiro, tab_produtividade = st.tabs([
-    "Gerar Ficha", 
-    "💳 Compra e Gestão de Créditos",
-    "📊 Painel de Produtividade"
-])
+# 6. ROTA PRINCIPAL: ABAS, PAINEL DE LOTE E COLUNA ESQUERDA DO FORMULÁRIO
+# =========================================================================
 
-    with tab_gerador:
-        if st.session_state.get("creditos_ativos", 0) <= 0:
-            st.warning("🔒 O painel de salvamento está bloqueado. Adquira créditos ou aguarde a restauração para continuar.")
+@ui.page("/")
+def pagina_principal():
+    if not app.storage.user.get("logado", False):
+        ui.navigate.to("/login")
+        return
 
-        st.title("Assistente de Catalogação — BiblioKhan")
-        st.caption("Ficha Catalográfica, MARC21 e Referências ABNT.")
-        
-        st.markdown("---")
-        container_lote = st.container()
-        with container_lote:
-            col_lote_1, col_lote_2, col_lote_3, col_lote_4 = st.columns([2, 1, 1, 1])
-            qtd_fichas = len(st.session_state.lote_fichas)
-            col_lote_1.subheader(f"📦 Lote: {qtd_fichas} Ficha(s)")
-            
-            if qtd_fichas > 0:
-                # === COLUNA 2: DOCUMENTOS EM WORD ===
-                # 1. Fichas Catalográficas (Word)
-                arquivo_word_fichas = gerar_docx_lote([f["texto_ficha"] for f in st.session_state.lote_fichas])
-                col_lote_2.download_button(
-                    label="📄 Fichas (Word)",
-                    data=arquivo_word_fichas,
-                    file_name="lote_fichas.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                )
-                
-                # 2. Referências ABNT (Word) - NOVO BOTÃO
-                arquivo_word_referencias = gerar_docx_referencias_lote(st.session_state.lote_fichas)
-                col_lote_2.download_button(
-                    label="Referências ABNT (Word)",
-                    data=arquivo_word_referencias,
-                    file_name="lote_referencias_abnt.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                )
-                
-                # === COLUNA 3: REGISTROS MARC 21 ===
-                conteudo_marc = "\n\n".join([gerar_marc21_completo(f["dados_marc"]) for f in st.session_state.lote_fichas])
+    inicializar_sessao_usuario()
+    container_sidebar, label_saldo = criar_layout_logado()
 
-                col_lote_3.download_button(
-                    label="📥 MARC 21 (.mrc)",
-                    data=conteudo_marc,
-                    file_name="lote_juridico.mrc",
-                    mime="text/plain"
-                )
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-5"):
 
-                col_lote_3.download_button(
-                    label="MARC 21 (.txt)",
-                    data=conteudo_marc,
-                    file_name="lote_juridico.txt",
-                    mime="text/plain"
-                )
-                
-                # === COLUNA 4: AÇÕES ===
-                if col_lote_4.button("🗑️ Limpar Lote"):
-                    st.session_state.lote_fichas = []
-                    st.rerun()
-            else:
-                col_lote_2.info("O lote está vazio.")
-        
-        st.markdown("---")
-        fid = st.session_state.form_id
-        col_esquerda, col_direita = st.columns(2)
+        # Alerta se o usuário estiver sem créditos
+        if app.storage.user.get("creditos_ativos", 0) <= 0:
+            with ui.row().classes(
+                "w-full items-center gap-3 bg-amber-50 border-l-4 border-amber-500 p-4 rounded-xl text-amber-900 shadow-xs"
+            ):
+                ui.icon("lock", size="sm").classes("text-amber-600")
+                ui.label(
+                    "O painel de salvamento está bloqueado. Adquira créditos ou aguarde a restauração para continuar."
+                ).classes("text-sm font-medium")
 
-        with col_esquerda:
-            st.subheader("1. Metadados & Responsabilidade")
-            classificacao = st.text_input("Número de Classificação (CDD ou CDU)", value="340.1", key=f"classificacao_{fid}")
-            tipo_autor = st.radio("Tipo de Autoria Principal", ["Pessoa Física", "Entidade (Órgão/Instituição)"], horizontal=True, key=f"tipo_autor_{fid}")
-            
-            autores_lista = []
-            entidade_nome = ""
-            
-            if tipo_autor == "Pessoa Física":
-                qtd_autores_input = st.number_input("Quantidade de autores principais (0 se houver apenas Organizador)", min_value=0, max_value=10, value=1, key=f"qtd_autores_{fid}")
-                for i in range(int(qtd_autores_input)):
-                    autores_lista.append(st.text_input(f"Autor {i+1} (Nome Sobrenome)", key=f"autor_{fid}_{i}"))
-            else:
-                entidade_nome = st.text_input("Nome da Entidade (Ex: Brasil. Supremo Tribunal Federal)", key=f"entidade_nome_{fid}")
-                
-            titulo = st.text_input("Título Principal", key=f"titulo_{fid}")
-            st.markdown("---")
-            col_resp_1, col_resp_2 = st.columns(2)
-            
-            with col_resp_1:
-                tem_organizador = st.checkbox("Possui Organizador/Coordenador?", key=f"tem_organizador_{fid}")
-                organizador_nome = ""
-                tipo_org, abreviatura_org = "", ""
-                if tem_organizador:
-                    papel = st.selectbox("Função:", ["Organizador", "Coordenador", "Compilador"], key=f"papel_{fid}")
-                    organizador_nome = st.text_input("Nome do Responsável", key=f"organizador_nome_{fid}")
-                    if papel == "Organizador": tipo_org, abreviatura_org = "organizado", "org."
-                    elif papel == "Coordenador": tipo_org, abreviatura_org = "coordenado", "coord."
-                    else: tipo_org, abreviatura_org = "compilado", "comp."
-                    
-            with col_resp_2:
-                tem_tradutor = st.checkbox("A obra possui Tradutor?", key=f"tem_tradutor_{fid}")
-                tradutor_nome = ""
-                if tem_tradutor:
-                    tradutor_nome = st.text_input("Nome do Tradutor (Nome Sobrenome)", key=f"trad_nome_{fid}")
-            
-            st.markdown("---")
-            st.subheader("2. Publicação & Descrição Física")
-            edicao = st.text_input("Edição e Volume (Ex: 2. ed., 3. ed. rev. e ampl.)", value="1. ed.", key=f"edicao_{fid}")
-            editora = st.text_input("Editora", key=f"editora_{fid}")
-            cidade = st.text_input("Cidade de Publicação", value="Brasília", key=f"cidade_{fid}")
-            ano = st.text_input("Ano de Publicação", value="2026", key=f"ano_{fid}")
-            paginas_input = st.text_input("Número de Páginas/Folhas", value="180", key=f"paginas_{fid}")
-            dimensoes_input = st.text_input("Dimensões", value="30 cm", key=f"dimensoes_{fid}")
-            
-            tem_colecao = st.checkbox("Esta obra faz parte de uma Coleção / Série?", key=f"tem_colecao_{fid}")
-            colecao_nome = ""
-            if tem_colecao:
-                colecao_nome = st.text_input("Nome da Coleção e Volume (Ex: Biblioteca jurídica, v. 12)", key=f"colecao_{fid}")
+        # Cabeçalho institucional da área de trabalho
+        with ui.column().classes("gap-0.5"):
+            ui.label("Assistente de Catalogação — BiblioKhan").classes("text-2xl font-extrabold text-purple-950")
+            ui.label("Ficha Catalográfica, MARC21 e Referências ABNT.").classes("text-sm text-slate-500")
 
-            st.markdown("---")
-            st.subheader("3. Tipo de Documento / Trabalho Acadêmico")
+        # Sistema de Abas (com destaque lilás #B19FFB configurado no tema)
+        with ui.tabs().classes(
+            "w-full bg-white rounded-t-xl border-b border-purple-200 px-2 pt-1 shadow-xs"
+        ) as abas_principais:
+            tab_gerador = ui.tab("Gerar Ficha", icon="auto_stories")
+            tab_financeiro = ui.tab("Compra e Gestão de Créditos", icon="credit_card")
+            tab_produtividade = ui.tab("Painel de Produtividade", icon="bar_chart")
 
-            grau_academico = st.selectbox(
-                "Tipo de Obra:", 
-                ["Livro / Código / Obra Geral", "Tese (Doutorado)", "Dissertação (Mestrado)", "Monografia (Especialização)", "Monografia (Graduação)"],
-                key=f"grau_academico_{fid}"
-            )
+        with ui.tab_panels(abas_principais, value=tab_gerador).classes("w-full bg-transparent p-0"):
 
-            instituicao = ""
-            area_concentracao = ""
+            # =============================================================
+            # ABA 1: GERADOR DE FICHA CATALOGRÁFICA
+            # =============================================================
+            with ui.tab_panel(tab_gerador).classes("p-0 gap-6 flex flex-col"):
 
-            if grau_academico != "Livro / Código / Obra Geral":
-                instituicao = st.text_input("Instituição / Universidade (Ex: Faculdade de Direito da USP):", key=f"instituicao_{fid}")
-                area_concentracao = st.text_input("Área de Concentração / Curso (Ex: Direito Civil):", key=f"area_{fid}")
-        
-            isbn = st.text_input("ISBN (Ex: 978-65-0000-00-0)", key=f"isbn_{fid}")
-            suporte = st.radio("Suporte da Obra", ["Impresso", "Digital"], horizontal=True, key=f"suporte_{fid}")
-            url_acesso = st.text_input("URL de Acesso / DOI", key=f"url_acesso_{fid}") if suporte == "Digital" else ""
+                # --- PAINEL DE LOTE REATIVO ---
+                @ui.refreshable
+                def renderizar_painel_lote():
+                    lote = app.storage.user.get("lote_fichas", [])
+                    qtd_fichas = len(lote)
 
-        with col_direita:
-            st.subheader("3. Indexação por Assunto")
-            st.markdown("##### 🏛️ Buscar no VCB do Senado Federal")
-            termo_busca = st.text_input("Digite um termo para pesquisar:", key=f"termo_busca_{fid}")
-            
-            if termo_busca:
-                resultados_vcb = buscar_vcb_senado(termo_busca)
-                if resultados_vcb:
-                    st.success(f"{len(resultados_vcb)} conceitos localizados no Senado!")
-                    mapeamento_opcoes = {item["termo"]: item for item in resultados_vcb}
-                    lista_opcoes = sorted(list(mapeamento_opcoes.keys()))
-                    termo_selecionado = st.selectbox("Selecione o conceito oficial:", lista_opcoes, key=f"termo_sel_{fid}")
-            
-                    if st.button("➕ Vincular Assunto do Senado"):
-                        if termo_selecionado not in st.session_state.assuntos_selecionados:
-                            st.session_state.assuntos_selecionados.append(termo_selecionado)
-                            st.rerun()
-                else:
-                    st.warning("Nenhum termo correspondente retornado pela API do Senado.")
-
-            st.markdown("##### ✍️ Adicionar Assunto Manualmente")
-            assunto_manual = st.text_input("Digite um assunto customizado:", key=f"assunto_manual_{fid}")
-            if st.button("➕ Vincular Assunto Manual"):
-                if assunto_manual.strip():
-                    termo_limpo = assunto_manual.strip()
-                    if termo_limpo not in st.session_state.assuntos_selecionados:
-                        st.session_state.assuntos_selecionados.append(termo_limpo)
-                        st.rerun()
-
-            if st.session_state.assuntos_selecionados:
-                st.write("**Assuntos Vinculados à Ficha:**")
-        
-                assunto_para_remover = None
-                for idx, ass in enumerate(st.session_state.assuntos_selecionados):
-                    col_assunto, col_excluir = st.columns([9, 1])
-                    with col_assunto:
-                        st.write(f"{idx+1}. {ass}")
-                    with col_excluir:
-                        if st.button("❌", key=f"remover_assunto_{idx}", help="Remover apenas este assunto"):
-                            assunto_para_remover = ass
-                    
-                if assunto_para_remover:
-                    st.session_state.assuntos_selecionados.remove(assunto_para_remover)
-                    st.rerun()
-                            
-                # Mantemos o botão de limpar tudo, caso o usuário queira zerar a lista
-                if st.button("🗑️ Limpar Todos os Assuntos"):
-                    st.session_state.assuntos_selecionados = []
-                    st.rerun()
-
-            st.markdown("---")
-            st.subheader("4. Fechamento e Visualização da Ficha")
-                
-            
-            entrada_principal, responsabilidade, entrada_por_titulo = formatar_entrada_e_corpo(
-                tipo_autor=tipo_autor, autores_lista=autores_lista, entidade=entidade_nome, titulo=titulo, 
-                tem_organizador=tem_organizador, organizador_nome=organizador_nome, tipo_org=tipo_org, 
-                tem_tradutor=tem_tradutor, tradutor_nome=tradutor_nome
-            )
-            
-            cutter = calcular_cutter(tipo_autor, autores_lista, entidade=entidade_nome, titulo=titulo, tem_organizador=tem_organizador, organizador_nome=organizador_nome)
-            dgm = " [recurso eletrônico]" if suporte == "Digital" else ""
-            desc_fisica = f"1 recurso online ({paginas_input} p.) "if suporte == "Digital" else f"{paginas_input} p"
-            if suporte != "Digital" and dimensoes_input.strip():
-                desc_fisica = f"{desc_fisica} ; {dimensoes_input.strip()}"
-
-            bloco_colecao = ""
-            if tem_colecao and colecao_nome.strip():
-                text_colecao = colecao_nome.strip()
-                text_colecao = text_colecao[0].upper() + text_colecao[1:]
-                bloco_colecao = f" ({text_colecao})"
-                
-            # === NOVO BLOCO: Gera a nota de trabalho acadêmico seguindo a ABNT ===
-            nota_trabalho_str = ""
-            if grau_academico != "Livro / Código / Obra Geral":
-                inst_str = f" – {instituicao.strip()}" if instituicao.strip() else ""
-                area_str = f" em {area_concentracao.strip()}" if area_concentracao.strip() else ""
-                nota_trabalho_str = f"\n            {grau_academico}{area_str}{inst_str}, {ano.strip()}."
-
-            nota_acesso = f"\n            Modo de acesso: {url_acesso}" if suporte == "Digital" and url_acesso else ""
-            isbn_bloco = f"\n            ISBN {isbn}" if isbn.strip() else ""
-            nota_traducao = f"\n            Traduzido de obra original." if tem_tradutor and tradutor_nome.strip() else ""
-            ed_bloco = f"{edicao.strip()} – " if edicao.strip() else ""
-            pub_bloco = f"{cidade.strip()} : {editora.strip()}, {ano.strip()}."
-            
-            string_assuntos = " ".join([f"{i+1}. {ass}" for i, ass in enumerate(st.session_state.assuntos_selecionados)])
-            rastreabilidade = ""
-            romanos = ["I", "II", "III", "IV", "V"]
-            r_idx = 0
-            
-            if not entrada_por_titulo:
-                rastreabilidade += f" {romanos[r_idx]}. Título."
-                r_idx += 1
-                
-            if tem_organizador and organizador_nome.strip():
-                partes_org = organizador_nome.strip().split()
-                nome_invertido_org = f"{partes_org[-1].upper()}, {' '.join(partes_org[:-1])}" if len(partes_org) > 1 else organizador_nome.strip().upper()
-                rastreabilidade += f" {romanos[r_idx]}. {nome_invertido_org}, {abreviatura_org}."
-                r_idx += 1
-                
-            if tem_tradutor and tradutor_nome.strip():
-                partes_trad = tradutor_nome.strip().split()
-                nome_invertido_trad = f"{partes_trad[-1].upper()}, {' '.join(partes_trad[:-1])}" if len(partes_trad) > 1 else tradutor_nome.strip().upper()
-                rastreabilidade += f" {romanos[r_idx]}. {nome_invertido_trad}, trad."
-                r_idx += 1
-
-            # === ADICIONADO {nota_trabalho_str} NAS DUAS STRINGS DA FICHA ===
-            if entrada_por_titulo:
-                txt_ficha = f"""{classificacao}
-{cutter}   {titulo.strip()}{dgm} / {responsabilidade}. – {ed_bloco}{pub_bloco}
-            {desc_fisica}.{bloco_colecao}{nota_trabalho_str}{nota_traducao}{nota_acesso}{isbn_bloco}
-            
-            {string_assuntos}{rastreabilidade}"""
-            else:
-                txt_ficha = f"""{classificacao}
-{cutter}   {entrada_principal}
-            {titulo.strip()}{dgm} / {responsabilidade}. – {ed_bloco}{pub_bloco}
-            {desc_fisica}.{bloco_colecao}{nota_trabalho_str}{nota_traducao}{nota_acesso}{isbn_bloco}
-            
-            {string_assuntos}{rastreabilidade}"""
-
-        
-            st.text_area("Visualização Normativa (Fonte Monoespaçada)", value=txt_ficha, height=240)
-    
- 
-            if st.button("💾 CONCLUIR FICHA E ENVIAR AO LOTE", disabled=st.session_state["creditos_ativos"] <= 0):
-                valido = True
-                if tipo_autor == "Pessoa Física" and not any(a.strip() for a in autores_lista) and not tem_organizador:
-                    valido = False
-                    st.error("⚠️ Informe ao menos um autor principal ou marque a opção de Organizador.")
-                if not titulo.strip():
-                    valido = False
-                    st.error("⚠️ O Título Principal é obrigatório.")
-    
-                if valido:
-                    with st.spinner("Gravando ficha e atualizando saldo na nuvem..."):
-                        try:
-                            uid = st.session_state["user_uid"]
-                            email_usuario = st.session_state["usuario_atual"]
-                            titulo_livro = titulo if titulo else "Não Informado"
-                            lista_assuntos = st.session_state.get("assuntos_selecionados", [])
-
-                            # 1. Desconta o crédito no Firestore
-                            novo_saldo = descontar_credito_usuario(uid)
-                
-                            if novo_saldo is not None:
-                                # 2. Salva o histórico na coleção 'historico' do Firestore
-                                salvar_historico_firestore(
-                                    uid_usuario=uid,
-                                    email_usuario=email_usuario,
-                                    titulo_livro=titulo_livro,
-                                    assuntos_lista=lista_assuntos
+                    with ui.card().classes(
+                        "w-full p-5 bg-white rounded-2xl border border-purple-100 shadow-xs"
+                    ):
+                        with ui.row().classes("w-full items-center justify-between flex-wrap gap-4"):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("inventory_2", size="sm").classes("text-purple-700")
+                                ui.label(f"Lote: {qtd_fichas} Ficha(s)").classes(
+                                    "text-lg font-bold text-purple-950"
                                 )
 
-                                # 3. Monta a ficha para o lote local
-                                ficha_completa = {
-                                    "texto_ficha": txt_ficha,
-                                    "citacao_abnt": gerar_citacao_abnt_nbr6023(
-                                        tipo_autor, autores_lista, entidade_nome, titulo,
-                                        tem_organizador, organizador_nome, abreviatura_org,
-                                        edicao, editora, cidade, ano, paginas_input,
-                                        grau_academico, instituicao, area_concentracao, url_acesso
+                            if qtd_fichas > 0:
+                                with ui.row().classes("items-center gap-2 flex-wrap"):
+                                    # 1. Fichas Catalográficas (Word)
+                                    ui.button(
+                                        "Fichas (Word)",
+                                        icon="description",
+                                        on_click=lambda: ui.download(
+                                            gerar_docx_lote([f["texto_ficha"] for f in app.storage.user["lote_fichas"]]).getvalue(),
+                                            filename="lote_fichas.docx",
+                                        ),
+                                    ).props("unelevated color=primary size=sm").classes("rounded-lg font-semibold")
 
-                                    ),
-                                    "dados_marc": {
-                                        "entrada": entrada_principal,
-                                        "titulo": titulo,
-                                        "local_editora": f"{cidade.strip()} : {editora.strip()}",
-                                        "tipo": grau_academico,
-                                        "instituicao": instituicao.strip(),
-                                        "area": area_concentracao.strip(),
-                                        "assuntos": lista_assuntos,
-                                        "ano": ano.strip(),
-                                        "paginas": paginas_input,
-                                        "dimensoes": dimensoes_input
-                                    }
+                                    # 2. Referências ABNT (Word)
+                                    ui.button(
+                                        "Referências ABNT (Word)",
+                                        icon="format_quote",
+                                        on_click=lambda: ui.download(
+                                            gerar_docx_referencias_lote(app.storage.user["lote_fichas"]).getvalue(),
+                                            filename="lote_referencias_abnt.docx",
+                                        ),
+                                    ).props("unelevated color=secondary size=sm").classes("rounded-lg font-semibold")
+
+                                    # 3. MARC 21 (.mrc)
+                                    ui.button(
+                                        "MARC 21 (.mrc)",
+                                        icon="download",
+                                        on_click=lambda: ui.download(
+                                            "\n\n".join(
+                                                [gerar_marc21_completo(f["dados_marc"]) for f in app.storage.user["lote_fichas"]]
+                                            ).encode("utf-8"),
+                                            filename="lote_juridico.mrc",
+                                        ),
+                                    ).props("outline color=primary size=sm").classes("rounded-lg font-semibold")
+
+                                    # 4. MARC 21 (.txt)
+                                    ui.button(
+                                        "MARC 21 (.txt)",
+                                        icon="article",
+                                        on_click=lambda: ui.download(
+                                            "\n\n".join(
+                                                [gerar_marc21_completo(f["dados_marc"]) for f in app.storage.user["lote_fichas"]]
+                                            ).encode("utf-8"),
+                                            filename="lote_juridico.txt",
+                                        ),
+                                    ).props("outline color=secondary size=sm").classes("rounded-lg font-semibold")
+
+                                    # 5. Limpar Lote
+                                    def limpar_lote():
+                                        app.storage.user["lote_fichas"] = []
+                                        renderizar_painel_lote.refresh()
+                                        ui.notify("Lote limpo com sucesso.", type="info")
+
+                                    ui.button(
+                                        "Limpar Lote",
+                                        icon="delete_outline",
+                                        on_click=limpar_lote,
+                                    ).props("flat color=negative size=sm").classes("rounded-lg font-semibold")
+                            else:
+                                ui.badge("O lote está vazio", color="purple-2").props("text-color=purple-9").classes(
+                                    "px-3 py-1.5 text-xs font-semibold"
+                                )
+
+                renderizar_painel_lote()
+
+                # --- GRID PRINCIPAL DO FORMULÁRIO (2 COLUNAS NO DESKTOP) ---
+                with ui.grid(columns="1fr").classes("w-full lg:grid-cols-2 gap-6 items-start"):
+
+                    # =====================================================
+                    # COLUNA ESQUERDA: METADADOS, RESPONSABILIDADE E FÍSICA
+                    # =====================================================
+                    with ui.column().classes("w-full gap-6"):
+
+                        # CARD 1: Metadados & Responsabilidade
+                        with ui.card().classes(
+                            "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-4"
+                        ):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("person_search", size="sm").classes("text-purple-700")
+                                ui.label("1. Metadados & Responsabilidade").classes(
+                                    "text-lg font-bold text-purple-950"
+                                )
+
+                            classificacao = ui.input(
+                                "Número de Classificação (CDD ou CDU)", value="340.1"
+                            ).props("outlined dense color=primary").classes("w-full")
+
+                            with ui.column().classes("w-full gap-1"):
+                                ui.label("Tipo de Autoria Principal").classes("text-xs font-semibold text-slate-600")
+                                tipo_autor = ui.radio(
+                                    ["Pessoa Física", "Entidade (Órgão/Instituição)"],
+                                    value="Pessoa Física",
+                                ).props("inline color=primary")
+
+                            # Contêiner dinâmico para Autores ou Entidade
+                            autores_inputs = []
+                            entidade_nome_ref = {"widget": None}
+                            qtd_autores_ref = {"valor": 1}
+
+                            @ui.refreshable
+                            def renderizar_campos_autoria():
+                                autores_inputs.clear()
+                                entidade_nome_ref["widget"] = None
+
+                                if tipo_autor.value == "Pessoa Física":
+                                    qtd_input = ui.number(
+                                        "Quantidade de autores principais (0 se houver apenas Organizador)",
+                                        value=qtd_autores_ref["valor"],
+                                        min=0,
+                                        max=10,
+                                        step=1,
+                                    ).props("outlined dense color=primary").classes("w-full")
+
+                                    def ao_mudar_qtd(e):
+                                        novo_val = int(e.value) if e.value is not None else 0
+                                        novo_val = max(0, min(10, novo_val))
+                                        if novo_val != qtd_autores_ref["valor"]:
+                                            qtd_autores_ref["valor"] = novo_val
+                                            renderizar_campos_autoria.refresh()
+
+                                    qtd_input.on_value_change(ao_mudar_qtd)
+
+                                    for i in range(qtd_autores_ref["valor"]):
+                                        inp = ui.input(f"Autor {i+1} (Nome Sobrenome)").props(
+                                            "outlined dense color=primary"
+                                        ).classes("w-full")
+                                        autores_inputs.append(inp)
+                                else:
+                                    entidade_nome_ref["widget"] = ui.input(
+                                        "Nome da Entidade (Ex: Brasil. Supremo Tribunal Federal)"
+                                    ).props("outlined dense color=primary").classes("w-full")
+
+                            tipo_autor.on_value_change(lambda _: renderizar_campos_autoria.refresh())
+                            renderizar_campos_autoria()
+
+                            titulo = ui.input("Título Principal").props("outlined dense color=primary").classes("w-full")
+
+                            ui.separator().classes("bg-purple-100 my-1")
+
+                            # Sub-grid: Organizador/Coordenador & Tradutor
+                            with ui.grid(columns="1fr").classes("w-full sm:grid-cols-2 gap-4"):
+                                # Bloco Organizador
+                                with ui.column().classes("w-full gap-2"):
+                                    tem_organizador = ui.checkbox("Possui Organizador/Coordenador?").props("color=primary")
+                                    with ui.column().classes("w-full gap-2").bind_visibility_from(tem_organizador, "value"):
+                                        papel = ui.select(
+                                            ["Organizador", "Coordenador", "Compilador"],
+                                            value="Organizador",
+                                            label="Função",
+                                        ).props("outlined dense color=primary").classes("w-full")
+                                        organizador_nome = ui.input("Nome do Responsável").props(
+                                            "outlined dense color=primary"
+                                        ).classes("w-full")
+
+                                # Bloco Tradutor
+                                with ui.column().classes("w-full gap-2"):
+                                    tem_tradutor = ui.checkbox("A obra possui Tradutor?").props("color=primary")
+                                    with ui.column().classes("w-full gap-2").bind_visibility_from(tem_tradutor, "value"):
+                                        tradutor_nome = ui.input("Nome do Tradutor (Nome Sobrenome)").props(
+                                            "outlined dense color=primary"
+                                        ).classes("w-full")
+
+                        # CARD 2: Publicação & Descrição Física
+                        with ui.card().classes(
+                            "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs gap-4"
+                        ):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("menu_book", size="sm").classes("text-sky-600")
+                                ui.label("2. Publicação & Descrição Física").classes(
+                                    "text-lg font-bold text-purple-950"
+                                )
+
+                            with ui.grid(columns="1fr").classes("w-full sm:grid-cols-2 gap-4"):
+                                edicao = ui.input(
+                                    "Edição e Volume (Ex: 2. ed., 3. ed. rev. e ampl.)", value="1. ed."
+                                ).props("outlined dense color=primary").classes("w-full")
+                                editora = ui.input("Editora").props("outlined dense color=primary").classes("w-full")
+                                cidade = ui.input("Cidade de Publicação", value="Brasília").props(
+                                    "outlined dense color=primary"
+                                ).classes("w-full")
+                                ano = ui.input("Ano de Publicação", value="2026").props(
+                                    "outlined dense color=primary"
+                                ).classes("w-full")
+                                paginas_input = ui.input("Número de Páginas/Folhas", value="180").props(
+                                    "outlined dense color=primary"
+                                ).classes("w-full")
+                                dimensoes_input = ui.input("Dimensões", value="30 cm").props(
+                                    "outlined dense color=primary"
+                                ).classes("w-full")
+
+                            tem_colecao = ui.checkbox("Esta obra faz parte de uma Coleção / Série?").props("color=primary")
+                            with ui.column().classes("w-full").bind_visibility_from(tem_colecao, "value"):
+                                colecao_nome = ui.input(
+                                    "Nome da Coleção e Volume (Ex: Biblioteca jurídica, v. 12)"
+                                ).props("outlined dense color=primary").classes("w-full")
+
+                    # =====================================================
+                    # COLUNA DIREITA: RECEBERÁ A PARTE 7 (ASSUNTOS VCB, PREVIEW E BOTÃO GERAR)
+                    # =====================================================
+                    with ui.column().classes("w-full gap-6"):
+                        ui.label("Aguardando a Parte 7 (Assuntos VCB Senado, Notas e Pré-visualização)...").classes(
+                            "text-sm text-slate-400 italic"
+                        )
+            # =================================================
+                        # CARD 3 (COLUNA ESQUERDA): TIPO DE DOCUMENTO / ACADÊMICO
+                        # =================================================
+                        with ui.card().classes(
+                            "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs gap-4"
+                        ):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("school", size="sm").classes("text-purple-700")
+                                ui.label("3. Tipo de Documento / Trabalho Acadêmico").classes(
+                                    "text-lg font-bold text-purple-950"
+                                )
+
+                            grau_academico = ui.select(
+                                [
+                                    "Livro / Código / Obra Geral",
+                                    "Tese (Doutorado)",
+                                    "Dissertação (Mestrado)",
+                                    "Monografia (Especialização)",
+                                    "Monografia (Graduação)",
+                                ],
+                                value="Livro / Código / Obra Geral",
+                                label="Tipo de Obra",
+                            ).props("outlined dense color=primary").classes("w-full")
+
+                            # Campos acadêmicos (visíveis apenas quando não for Livro / Obra Geral)
+                            with ui.column().classes("w-full gap-3").bind_visibility_from(
+                                grau_academico, "value", backward=lambda v: v != "Livro / Código / Obra Geral"
+                            ):
+                                instituicao = ui.input(
+                                    "Instituição / Universidade (Ex: Faculdade de Direito da USP)"
+                                ).props("outlined dense color=primary").classes("w-full")
+                                area_concentracao = ui.input(
+                                    "Área de Concentração / Curso (Ex: Direito Civil)"
+                                ).props("outlined dense color=primary").classes("w-full")
+
+                            isbn = ui.input("ISBN (Ex: 978-65-0000-00-0)").props(
+                                "outlined dense color=primary"
+                            ).classes("w-full")
+
+                            with ui.column().classes("w-full gap-1"):
+                                ui.label("Suporte da Obra").classes("text-xs font-semibold text-slate-600")
+                                suporte = ui.radio(["Impresso", "Digital"], value="Impresso").props(
+                                    "inline color=primary"
+                                )
+
+                            with ui.column().classes("w-full").bind_visibility_from(
+                                suporte, "value", backward=lambda v: v == "Digital"
+                            ):
+                                url_acesso = ui.input("URL de Acesso / DOI").props(
+                                    "outlined dense color=primary"
+                                ).classes("w-full")
+
+                    # =====================================================
+                    # COLUNA DIREITA: INDEXAÇÃO POR ASSUNTO (VCB SENADO + MANUAL)
+                    # =====================================================
+                    with ui.column().classes("w-full gap-6"):
+
+                        # CARD 4: Indexação por Assunto
+                        with ui.card().classes(
+                            "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-4"
+                        ):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("sell", size="sm").classes("text-purple-700")
+                                ui.label("4. Indexação por Assunto").classes("text-lg font-bold text-purple-950")
+
+                            # --- SUBSEÇÃO A: BUSCA NO VCB DO SENADO FEDERAL ---
+                            with ui.column().classes(
+                                "w-full p-4 bg-[#F8F7FF] rounded-xl border border-purple-200 gap-3"
+                            ):
+                                with ui.row().classes("items-center gap-2"):
+                                    ui.icon("account_balance", size="xs").classes("text-sky-600")
+                                    ui.label("Buscar no VCB do Senado Federal").classes(
+                                        "text-sm font-bold text-purple-950"
+                                    )
+
+                                with ui.row().classes("w-full items-center gap-2 no-wrap"):
+                                    termo_busca = ui.input(
+                                        "Digite um termo para pesquisar..."
+                                    ).props("outlined dense color=primary bg-color=white").classes("w-full")
+                                    btn_pesquisar_vcb = ui.button(
+                                        icon="search",
+                                        on_click=lambda: pesquisar_vcb_async(),
+                                    ).props("unelevated color=secondary").classes("rounded-lg px-3 py-2")
+
+                                spinner_vcb = ui.spinner("dots", size="md", color="primary")
+                                spinner_vcb.set_visibility(False)
+
+                                container_resultado_vcb = ui.column().classes("w-full gap-2")
+
+                                async def pesquisar_vcb_async():
+                                    termo = (termo_busca.value or "").strip()
+                                    container_resultado_vcb.clear()
+                                    if not termo:
+                                        ui.notify("Digite um termo para pesquisar no Senado.", type="warning")
+                                        return
+
+                                    spinner_vcb.set_visibility(True)
+                                    btn_pesquisar_vcb.disable()
+                                    try:
+                                        resultados_vcb = await run.io_bound(buscar_vcb_senado, termo)
+                                    finally:
+                                        spinner_vcb.set_visibility(False)
+                                        btn_pesquisar_vcb.enable()
+
+                                    with container_resultado_vcb:
+                                        if resultados_vcb:
+                                            ui.label(
+                                                f"{len(resultados_vcb)} conceitos localizados no Senado!"
+                                            ).classes("text-xs font-semibold text-emerald-700")
+
+                                            lista_opcoes = sorted([item["termo"] for item in resultados_vcb])
+                                            termo_selecionado = ui.select(
+                                                lista_opcoes,
+                                                value=lista_opcoes[0],
+                                                label="Selecione o conceito oficial",
+                                            ).props("outlined dense color=primary bg-color=white").classes("w-full")
+
+                                            def vincular_vcb():
+                                                escolha = termo_selecionado.value
+                                                if escolha and escolha not in app.storage.user["assuntos_selecionados"]:
+                                                    app.storage.user["assuntos_selecionados"].append(escolha)
+                                                    renderizar_assuntos_vinculados.refresh()
+                                                    ui.notify(f"Assunto '{escolha}' vinculado!", type="positive")
+                                                else:
+                                                    ui.notify("Este assunto já está vinculado à ficha.", type="info")
+
+                                            ui.button(
+                                                "Vincular Assunto do Senado",
+                                                icon="add_circle",
+                                                on_click=vincular_vcb,
+                                            ).props("unelevated color=primary size=sm").classes(
+                                                "w-full rounded-lg font-semibold"
+                                            )
+                                        else:
+                                            ui.label(
+                                                "Nenhum termo correspondente retornado pela API do Senado."
+                                            ).classes("text-xs font-medium text-amber-700")
+
+                                termo_busca.on("keydown.enter", pesquisar_vcb_async)
+
+                            # --- SUBSEÇÃO B: ADICIONAR ASSUNTO MANUALMENTE ---
+                            with ui.column().classes("w-full gap-2"):
+                                with ui.row().classes("items-center gap-2"):
+                                    ui.icon("edit_note", size="xs").classes("text-purple-700")
+                                    ui.label("Adicionar Assunto Manualmente").classes(
+                                        "text-sm font-bold text-slate-700"
+                                    )
+
+                                with ui.row().classes("w-full items-center gap-2 no-wrap"):
+                                    assunto_manual = ui.input("Digite um assunto customizado").props(
+                                        "outlined dense color=primary"
+                                    ).classes("w-full")
+
+                                    def vincular_manual():
+                                        termo_limpo = (assunto_manual.value or "").strip()
+                                        if not termo_limpo:
+                                            ui.notify("Digite um assunto antes de vincular.", type="warning")
+                                            return
+                                        if termo_limpo not in app.storage.user["assuntos_selecionados"]:
+                                            app.storage.user["assuntos_selecionados"].append(termo_limpo)
+                                            assunto_manual.value = ""
+                                            renderizar_assuntos_vinculados.refresh()
+                                            ui.notify(f"Assunto '{termo_limpo}' adicionado!", type="positive")
+                                        else:
+                                            ui.notify("Este assunto já foi adicionado.", type="info")
+
+                                    ui.button(
+                                        "Vincular",
+                                        icon="add",
+                                        on_click=vincular_manual,
+                                    ).props("outline color=primary").classes("rounded-lg font-semibold px-4")
+
+                                assunto_manual.on("keydown.enter", vincular_manual)
+
+                            ui.separator().classes("bg-purple-100 my-1")
+
+                            # --- SUBSEÇÃO C: LISTA REATIVA DE ASSUNTOS VINCULADOS ---
+                            @ui.refreshable
+                            def renderizar_assuntos_vinculados():
+                                assuntos = app.storage.user.get("assuntos_selecionados", [])
+                                if assuntos:
+                                    with ui.row().classes("w-full items-center justify-between"):
+                                        ui.label("Assuntos Vinculados à Ficha:").classes(
+                                            "text-xs font-bold uppercase tracking-wider text-purple-900"
+                                        )
+                                        ui.badge(f"{len(assuntos)}", color="purple-6").classes("text-xs font-bold")
+
+                                    with ui.column().classes("w-full gap-1.5 mt-1"):
+                                        for idx, ass in enumerate(assuntos):
+                                            with ui.row().classes(
+                                                "w-full items-center justify-between bg-purple-50/70 border border-purple-200 px-3 py-1.5 rounded-lg"
+                                            ):
+                                                ui.label(f"{idx+1}. {ass}").classes(
+                                                    "text-sm font-medium text-slate-800"
+                                                )
+
+                                                def remover_unico(item_remover=ass):
+                                                    if item_remover in app.storage.user["assuntos_selecionados"]:
+                                                        app.storage.user["assuntos_selecionados"].remove(item_remover)
+                                                        renderizar_assuntos_vinculados.refresh()
+
+                                                ui.button(
+                                                    icon="close",
+                                                    on_click=remover_unico,
+                                                ).props("flat dense round size=xs color=negative").tooltip(
+                                                    "Remover apenas este assunto"
+                                                )
+
+                                    def limpar_todos_assuntos():
+                                        app.storage.user["assuntos_selecionados"] = []
+                                        renderizar_assuntos_vinculados.refresh()
+                                        ui.notify("Lista de assuntos limpa.", type="info")
+
+                                    ui.button(
+                                        "Limpar Todos os Assuntos",
+                                        icon="delete_sweep",
+                                        on_click=limpar_todos_assuntos,
+                                    ).props("flat dense color=negative size=sm").classes("mt-2 self-end")
+                                else:
+                                    ui.label("Nenhum assunto vinculado à ficha ainda.").classes(
+                                        "text-xs text-slate-400 italic"
+                                    )
+
+                            renderizar_assuntos_vinculados()
+
+            # =================================================
+                        # CARD 5 (COLUNA DIREITA): FECHAMENTO E VISUALIZAÇÃO
+                        # =================================================
+                        with ui.card().classes(
+                            "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-4"
+                        ):
+                            with ui.row().classes("w-full items-center justify-between"):
+                                with ui.row().classes("items-center gap-2"):
+                                    ui.icon("visibility", size="sm").classes("text-sky-600")
+                                    ui.label("5. Fechamento e Visualização da Ficha").classes(
+                                        "text-lg font-bold text-purple-950"
+                                    )
+                                ui.button(
+                                    "Atualizar Prévia",
+                                    icon="refresh",
+                                    on_click=lambda: atualizar_previa_ficha(),
+                                ).props("flat dense size=sm color=secondary").classes("font-semibold")
+
+                            def obter_dados_formulario():
+                                autores_lista = [inp.value or "" for inp in autores_inputs]
+                                entidade_nome = (
+                                    entidade_nome_ref["widget"].value
+                                    if entidade_nome_ref["widget"] is not None
+                                    else ""
+                                )
+                                papel_val = papel.value if tem_organizador else ""
+                                if papel_val == "Organizador":
+                                    tipo_org, abreviatura_org = "organizado", "org."
+                                elif papel_val == "Coordenador":
+                                    tipo_org, abreviatura_org = "coordenado", "coord."
+                                elif papel_val == "Compilador":
+                                    tipo_org, abreviatura_org = "compilado", "comp."
+                                else:
+                                    tipo_org, abreviatura_org = "", ""
+
+                                return {
+                                    "classificacao": classificacao.value or "",
+                                    "tipo_autor": tipo_autor.value,
+                                    "autores_lista": autores_lista,
+                                    "entidade_nome": entidade_nome,
+                                    "titulo": titulo.value or "",
+                                    "tem_organizador": tem_organizador.value,
+                                    "organizador_nome": organizador_nome.value or "",
+                                    "tipo_org": tipo_org,
+                                    "abreviatura_org": abreviatura_org,
+                                    "tem_tradutor": tem_tradutor.value,
+                                    "tradutor_nome": tradutor_nome.value or "",
+                                    "edicao": edicao.value or "",
+                                    "editora": editora.value or "",
+                                    "cidade": cidade.value or "",
+                                    "ano": ano.value or "",
+                                    "paginas_input": paginas_input.value or "",
+                                    "dimensoes_input": dimensoes_input.value or "",
+                                    "tem_colecao": tem_colecao.value,
+                                    "colecao_nome": colecao_nome.value or "",
+                                    "grau_academico": grau_academico.value,
+                                    "instituicao": instituicao.value or "",
+                                    "area_concentracao": area_concentracao.value or "",
+                                    "isbn": isbn.value or "",
+                                    "suporte": suporte.value,
+                                    "url_acesso": (url_acesso.value or "") if suporte.value == "Digital" else "",
+                                    "assuntos": list(app.storage.user.get("assuntos_selecionados", [])),
                                 }
 
-                                st.session_state.lote_fichas.append(ficha_completa)
-                                st.session_state["creditos_ativos"] = novo_saldo
-                                st.session_state.form_id += 1
-                                st.session_state.assuntos_selecionados = []
-                                    
-                                st.success(f"✅ Ficha guardada com sucesso! Créditos restantes: {novo_saldo}")
-                                st.rerun()
-                            else:
-                                st.error("❌ Erro ao descontar crédito no banco de dados.")
-                
-                        except Exception as e:
-                            st.error(f"❌ Erro ao processar requisição: {e}")  
-                
-# Abaixo, fora de qualquer bloco 'if' ou 'try', começa o tab_financeiro
-    with tab_financeiro:
-        st.header("💳 Gestão Financeira e Saldo")
-        # ... resto do seu código da aba
-        col_f1, col_f2 = st.columns(2)
-    
-    with col_f1:
-        st.subheader("🔄 Sincronização")
-        st.info(f"Seu sistema está vinculado ao e-mail: **{st.session_state.get('usuario_atual')}**")
-    
-        if st.button("Atualizar meu Saldo"):
-            with st.spinner("Puxando dados atualizados do Firestore..."):
-                # Passa o UID em vez do e-mail para buscar a chave correta do documento
-                uid = st.session_state.get("user_uid")
-                atualizar_saldo_usuario(uid)
-                st.success("Saldo checado com sucesso!")
-                st.rerun()
+                            def montar_texto_ficha(d: dict):
+                                entrada_principal, responsabilidade, entrada_por_titulo = formatar_entrada_e_corpo(
+                                    tipo_autor=d["tipo_autor"],
+                                    autores_lista=d["autores_lista"],
+                                    entidade=d["entidade_nome"],
+                                    titulo=d["titulo"],
+                                    tem_organizador=d["tem_organizador"],
+                                    organizador_nome=d["organizador_nome"],
+                                    tipo_org=d["tipo_org"],
+                                    tem_tradutor=d["tem_tradutor"],
+                                    tradutor_nome=d["tradutor_nome"],
+                                )
 
-        with col_f2:
-            st.subheader("🛒 Tabela de Preços")
-            st.markdown("""
-            * **10 Créditos** — R$ 20,00 
-            * **30 Créditos** — R$ 54,00 
-            * **50 Créditos** — R$ 85,00 
-            * **100 Créditos** — R$ 160,00 
-            * **300 Créditos** — R$ 450,00 
-            """)
-            st.info("🔑 **PIX:** `bibliokhancontato@gmail.com`")
+                                cutter = calcular_cutter(
+                                    d["tipo_autor"],
+                                    d["autores_lista"],
+                                    entidade=d["entidade_nome"],
+                                    titulo=d["titulo"],
+                                    tem_organizador=d["tem_organizador"],
+                                    organizador_nome=d["organizador_nome"],
+                                )
 
-        st.markdown("---")
-        st.subheader("📩 Envio de Comprovante")
-        
-        with st.form("pix_form_original"):
-            email_cliente = st.text_input("E-mail de Cadastro no Sistema", value=st.session_state["usuario_atual"], disabled=True)
-           
-            pacote_escolhido = st.selectbox(
-                "Qual pacote de créditos você comprou?",
-                options=[
-                    "10 Créditos (R$ 20,00)",
-                    "30 Créditos (R$ 54,00)",
-                    "50 Créditos (R$ 85,00)",
-                    "100 Créditos (R$ 160,00)",
-                    "300 Créditos (R$ 450,00)"
-                ]
-            )
-            
-            comprovante = st.file_uploader("Anexe a imagem ou PDF do comprovante do PIX", type=["jpg", "png", "jpeg", "pdf"])
-            
-            if st.form_submit_button("Enviar para Restauração de Saldo"):
-                if comprovante is not None:
-                    with st.spinner("Enviando comprovante para o suporte... Por favor, aguarde."):
-                        try:
-                            tg_token = st.secrets["TELEGRAM_BOT_TOKEN"]
-                            tg_chat = st.secrets["TELEGRAM_CHAT_ID"]
-    
-                            fuso_brasilia = timezone(timedelta(hours=-3))
-                            data_hora_br = datetime.now(fuso_brasilia).strftime('%d/%m/%Y %H:%M:%S')
-                            
-                            texto_notificacao = (
-                                f"🔥 *NOVO COMPROVANTE RECEBIDO!*\n\n"
-                                f"📧 *E-mail do Cliente:* {st.session_state['usuario_atual']}\n"
-                                f"💰 *Pacote Escolhido:* {pacote_escolhido}\n"
-                                f"📅 *Data/Hora:* {data_hora_br}"
+                                dgm = " [recurso eletrônico]" if d["suporte"] == "Digital" else ""
+                                desc_fisica = (
+                                    f"1 recurso online ({d['paginas_input']} p.) "
+                                    if d["suporte"] == "Digital"
+                                    else f"{d['paginas_input']} p"
+                                )
+                                if d["suporte"] != "Digital" and d["dimensoes_input"].strip():
+                                    desc_fisica = f"{desc_fisica} ; {d['dimensoes_input'].strip()}"
+
+                                bloco_colecao = ""
+                                if d["tem_colecao"] and d["colecao_nome"].strip():
+                                    text_colecao = d["colecao_nome"].strip()
+                                    text_colecao = text_colecao[0].upper() + text_colecao[1:]
+                                    bloco_colecao = f" ({text_colecao})"
+
+                                nota_trabalho_str = ""
+                                if d["grau_academico"] != "Livro / Código / Obra Geral":
+                                    inst_str = (
+                                        f" – {d['instituicao'].strip()}" if d["instituicao"].strip() else ""
+                                    )
+                                    area_str = (
+                                        f" em {d['area_concentracao'].strip()}"
+                                        if d["area_concentracao"].strip()
+                                        else ""
+                                    )
+                                    nota_trabalho_str = (
+                                        f"\n            {d['grau_academico']}{area_str}{inst_str}, {d['ano'].strip()}."
+                                    )
+
+                                nota_acesso = (
+                                    f"\n            Modo de acesso: {d['url_acesso']}"
+                                    if d["suporte"] == "Digital" and d["url_acesso"]
+                                    else ""
+                                )
+                                isbn_bloco = f"\n            ISBN {d['isbn']}" if d["isbn"].strip() else ""
+                                nota_traducao = (
+                                    "\n            Traduzido de obra original."
+                                    if d["tem_tradutor"] and d["tradutor_nome"].strip()
+                                    else ""
+                                )
+                                ed_bloco = f"{d['edicao'].strip()} – " if d["edicao"].strip() else ""
+                                pub_bloco = f"{d['cidade'].strip()} : {d['editora'].strip()}, {d['ano'].strip()}."
+
+                                string_assuntos = " ".join(
+                                    [f"{i+1}. {ass}" for i, ass in enumerate(d["assuntos"])]
+                                )
+                                rastreabilidade = ""
+                                romanos = ["I", "II", "III", "IV", "V"]
+                                r_idx = 0
+
+                                if not entrada_por_titulo:
+                                    rastreabilidade += f" {romanos[r_idx]}. Título."
+                                    r_idx += 1
+
+                                if d["tem_organizador"] and d["organizador_nome"].strip():
+                                    partes_org = d["organizador_nome"].strip().split()
+                                    nome_invertido_org = (
+                                        f"{partes_org[-1].upper()}, {' '.join(partes_org[:-1])}"
+                                        if len(partes_org) > 1
+                                        else d["organizador_nome"].strip().upper()
+                                    )
+                                    rastreabilidade += (
+                                        f" {romanos[r_idx]}. {nome_invertido_org}, {d['abreviatura_org']}."
+                                    )
+                                    r_idx += 1
+
+                                if d["tem_tradutor"] and d["tradutor_nome"].strip():
+                                    partes_trad = d["tradutor_nome"].strip().split()
+                                    nome_invertido_trad = (
+                                        f"{partes_trad[-1].upper()}, {' '.join(partes_trad[:-1])}"
+                                        if len(partes_trad) > 1
+                                        else d["tradutor_nome"].strip().upper()
+                                    )
+                                    rastreabilidade += f" {romanos[r_idx]}. {nome_invertido_trad}, trad."
+                                    r_idx += 1
+
+                                if entrada_por_titulo:
+                                    txt = (
+                                        f"{d['classificacao']}\n"
+                                        f"{cutter}   {d['titulo'].strip()}{dgm} / {responsabilidade}. – {ed_bloco}{pub_bloco}\n"
+                                        f"            {desc_fisica}.{bloco_colecao}{nota_trabalho_str}{nota_traducao}{nota_acesso}{isbn_bloco}\n"
+                                        f"            \n"
+                                        f"            {string_assuntos}{rastreabilidade}"
+                                    )
+                                else:
+                                    txt = (
+                                        f"{d['classificacao']}\n"
+                                        f"{cutter}   {entrada_principal}\n"
+                                        f"            {d['titulo'].strip()}{dgm} / {responsabilidade}. – {ed_bloco}{pub_bloco}\n"
+                                        f"            {desc_fisica}.{bloco_colecao}{nota_trabalho_str}{nota_traducao}{nota_acesso}{isbn_bloco}\n"
+                                        f"            \n"
+                                        f"            {string_assuntos}{rastreabilidade}"
+                                    )
+
+                                return txt, entrada_principal
+
+                            # Área de visualização normativa (Courier New)
+                            preview_ficha = ui.textarea(
+                                label="Visualização Normativa (Fonte Monoespaçada)",
+                                value="",
+                            ).props("outlined rows=10 color=primary").classes(
+                                "w-full ficha-monospace bg-[#F8F7FF]"
                             )
+
+                            def atualizar_previa_ficha():
+                                dados_atuais = obter_dados_formulario()
+                                texto_gerado, _ = montar_texto_ficha(dados_atuais)
+                                preview_ficha.value = texto_gerado
+
+                            # Atualiza a prévia sempre que os principais campos forem alterados
+                            for campo_obs in [
+                                classificacao, titulo, edicao, editora, cidade, ano,
+                                paginas_input, dimensoes_input, isbn, url_acesso,
+                                instituicao, area_concentracao, organizador_nome,
+                                tradutor_nome, colecao_nome
+                            ]:
+                                campo_obs.on("blur", lambda _: atualizar_previa_ficha())
+
+                            for seletor_obs in [tipo_autor, grau_academico, suporte, tem_organizador, tem_tradutor, tem_colecao]:
+                                seletor_obs.on_value_change(lambda _: atualizar_previa_ficha())
+
+                            atualizar_previa_ficha()
+
+                            spinner_salvar = ui.spinner("dots", size="md", color="primary")
+                            spinner_salvar.set_visibility(False)
+
+                            def limpar_formulario_para_proxima():
+                                titulo.value = ""
+                                for inp in autores_inputs:
+                                    inp.value = ""
+                                if entidade_nome_ref["widget"] is not None:
+                                    entidade_nome_ref["widget"].value = ""
+                                organizador_nome.value = ""
+                                tradutor_nome.value = ""
+                                isbn.value = ""
+                                url_acesso.value = ""
+                                colecao_nome.value = ""
+                                app.storage.user["assuntos_selecionados"] = []
+                                renderizar_assuntos_vinculados.refresh()
+                                atualizar_previa_ficha()
+
+                            async def concluir_ficha_async():
+                                if app.storage.user.get("creditos_ativos", 0) <= 0:
+                                    ui.notify("Você não possui créditos suficientes.", type="warning")
+                                    return
+
+                                d = obter_dados_formulario()
+
+                                if (
+                                    d["tipo_autor"] == "Pessoa Física"
+                                    and not any(a.strip() for a in d["autores_lista"])
+                                    and not d["tem_organizador"]
+                                ):
+                                    ui.notify(
+                                        "Informe ao menos um autor principal ou marque a opção de Organizador.",
+                                        type="negative",
+                                    )
+                                    return
+
+                                if not d["titulo"].strip():
+                                    ui.notify("O Título Principal é obrigatório.", type="negative")
+                                    return
+
+                                txt_ficha, entrada_principal = montar_texto_ficha(d)
+                                preview_ficha.value = txt_ficha
+
+                                btn_concluir_ficha.disable()
+                                spinner_salvar.set_visibility(True)
+
+                                try:
+                                    uid = app.storage.user["user_uid"]
+                                    email_usuario = app.storage.user["usuario_atual"]
+                                    titulo_livro = d["titulo"].strip() or "Não Informado"
+                                    lista_assuntos = d["assuntos"]
+
+                                    novo_saldo = await run.io_bound(descontar_credito_usuario, uid)
+
+                                    if novo_saldo is not None:
+                                        await run.io_bound(
+                                            salvar_historico_firestore,
+                                            uid,
+                                            email_usuario,
+                                            titulo_livro,
+                                            lista_assuntos,
+                                        )
+
+                                        ficha_completa = {
+                                            "texto_ficha": txt_ficha,
+                                            "citacao_abnt": gerar_citacao_abnt_nbr6023(
+                                                d["tipo_autor"],
+                                                d["autores_lista"],
+                                                d["entidade_nome"],
+                                                d["titulo"],
+                                                d["tem_organizador"],
+                                                d["organizador_nome"],
+                                                d["abreviatura_org"],
+                                                d["edicao"],
+                                                d["editora"],
+                                                d["cidade"],
+                                                d["ano"],
+                                                d["paginas_input"],
+                                                d["grau_academico"],
+                                                d["instituicao"],
+                                                d["area_concentracao"],
+                                                d["url_acesso"],
+                                            ),
+                                            "dados_marc": {
+                                                "entrada": entrada_principal,
+                                                "titulo": d["titulo"],
+                                                "local_editora": f"{d['cidade'].strip()} : {d['editora'].strip()}",
+                                                "tipo": d["grau_academico"],
+                                                "instituicao": d["instituicao"].strip(),
+                                                "area": d["area_concentracao"].strip(),
+                                                "assuntos": lista_assuntos,
+                                                "ano": d["ano"].strip(),
+                                                "paginas": d["paginas_input"],
+                                                "dimensoes": d["dimensoes_input"],
+                                            },
+                                        }
+
+                                        app.storage.user["lote_fichas"].append(ficha_completa)
+                                        app.storage.user["creditos_ativos"] = novo_saldo
+                                        app.storage.user["form_id"] += 1
+
+                                        label_saldo.set_text(str(novo_saldo))
+                                        renderizar_painel_lote.refresh()
+                                        limpar_formulario_para_proxima()
+
+                                        if novo_saldo <= 0:
+                                            btn_concluir_ficha.disable()
+
+                                        ui.notify(
+                                            f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
+                                            type="positive",
+                                        )
+                                    else:
+                                        ui.notify("Erro ao descontar crédito no banco de dados.", type="negative")
+
+                                except Exception as e:
+                                    ui.notify(f"Erro ao processar requisição: {e}", type="negative")
+                                finally:
+                                    spinner_salvar.set_visibility(False)
+                                    if app.storage.user.get("creditos_ativos", 0) > 0:
+                                        btn_concluir_ficha.enable()
+
+                            btn_concluir_ficha = ui.button(
+                                "CONCLUIR FICHA E ENVIAR AO LOTE",
+                                icon="save",
+                                on_click=concluir_ficha_async,
+                            ).props("unelevated color=primary").classes(
+                                "w-full py-3 text-sm font-bold rounded-xl shadow-md"
+                            )
+
+                            if app.storage.user.get("creditos_ativos", 0) <= 0:
+                                btn_concluir_ficha.disable() 
+                
+# =============================================================
+            # ABA 2: COMPRA E GESTÃO DE CRÉDITOS
+            # =============================================================
+            with ui.tab_panel(tab_financeiro).classes("p-0 gap-6 flex flex-col"):
+                with ui.card().classes(
+                    "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
+                ):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("credit_card", size="sm").classes("text-purple-700")
+                        ui.label("Gestão Financeira e Saldo").classes("text-lg font-bold text-purple-950")
+
+                    # Grid de 2 colunas para Sincronização/Comprovante e Tabela de Preços
+                    with ui.grid(columns="1fr").classes("w-full lg:grid-cols-2 gap-6 items-start"):
+
+                        # COLUNA ESQUERDA: Sincronização & Envio de Comprovante PIX
+                        with ui.column().classes("w-full gap-5"):
                             
-                            url_api_telegram = f"https://api.telegram.org/bot{tg_token}/sendPhoto"
-                            ficheiro_envio = {"photo": (comprovante.name, comprovante.getvalue(), comprovante.type)}
-                            dados_requisicao = {"chat_id": tg_chat, "caption": texto_notificacao, "parse_mode": "Markdown"}
-                            
-                            resposta_tg = requests.post(url_api_telegram, data=dados_requisicao, files=ficheiro_envio, timeout=15)
-                            
-                            if resposta_tg.status_code == 200:
-                                st.success("✅ Comprovante enviado com sucesso!")
-                                st.info("⏳ O seu saldo será atualizado assim que a validação for concluída.")
-                            else:
-                                st.error(f"Erro na API de comunicação (Código {resposta_tg.status_code}).")
-                        except Exception as e:
-                            st.error(f"Erro ao disparar arquivo de envio: {e}")
-                else:
-                    st.error("❌ Por favor, informe o seu nome completo e anexe o arquivo do comprovante.")
+                            # Bloco de Sincronização
+                            with ui.column().classes("w-full p-4 bg-[#F8F7FF] rounded-xl border border-purple-200 gap-3"):
+                                ui.label("🔄 Sincronização de Saldo").classes("text-sm font-bold text-purple-950")
+                                ui.markdown(
+                                    f"Seu sistema está vinculado ao e-mail: **{app.storage.user.get('usuario_atual')}**"
+                                ).classes("text-xs text-slate-600")
 
-# ---------------------------------------------------------------------
-# NOVA ABA: PAINEL DE PRODUTIVIDADE JURÍDICA (COM TRAVA DE LOGIN)
-# ---------------------------------------------------------------------
-# Só executa este bloco se o usuário já tiver passado pela tela de login
-if st.session_state.get("usuario_atual"):
+                                def sincronizar_saldo_local():
+                                    uid = app.storage.user.get("user_uid")
+                                    novo_val = atualizar_saldo_usuario(uid)
+                                    label_saldo.set_text(str(novo_val))
+                                    ui.notify(f"Saldo atualizado com sucesso! ({novo_val} créditos)", type="positive")
 
-    # Verifica dinamicamente se a aba foi criada no topo do arquivo
-    if 'tab_produtividade' not in locals() and 'tab_produtividade' not in globals():
-        st.markdown("---")
-        tab_produtividade = st.container()
+                                ui.button(
+                                    "Atualizar meu Saldo",
+                                    icon="sync",
+                                    on_click=sincronizar_saldo_local,
+                                ).props("unelevated color=primary size=sm").classes("rounded-lg font-semibold")
 
-    with tab_produtividade:
-        st.title("Painel de Produtividade")
-        st.subheader(f"Análise de Obras Processadas por {st.session_state.get('usuario_atual', 'Usuário')}")
+                            ui.separator().classes("bg-purple-100 my-1")
 
-        with st.spinner("Carregando dados de produtividade..."):
-            # Usando o user_uid para buscar corretamente no Firestore
-            uid_atual = st.session_state.get("user_uid", "")
-            dados = api_obter_produtividade_juridica(uid_atual)
+                            # Bloco de Envio de Comprovante PIX
+                            with ui.column().classes("w-full gap-3"):
+                                ui.label("📩 Envio de Comprovante PIX").classes("text-sm font-bold text-purple-950")
+                                ui.label(
+                                    "Após realizar o pagamento via PIX, selecione o pacote e anexe o comprovante."
+                                ).classes("text-xs text-slate-500")
 
-        import pandas as pd
-        
-        # Verifica se o objeto 'dados' é um DataFrame válido e não está vazio
-        if isinstance(dados, pd.DataFrame) and not dados.empty:
-            st.write(f"Total de registros encontrados: {len(dados)}")
-            
-            # 1. Converte os dados recebidos para um DataFrame do Pandas
-            df = pd.DataFrame(dados)
+                                email_cliente_input = ui.input(
+                                    "E-mail de Cadastro no Sistema",
+                                    value=app.storage.user.get("usuario_atual", ""),
+                                ).props("outlined dense readonly color=primary").classes("w-full")
 
-            # 2. Coleta todos os assuntos, quebra pelas vírgulas e limpa os espaços
-            todos_assuntos = []
-            for linha_assunto in df['assunto']:
-                if linha_assunto: 
-                    if str(linha_assunto) != "Não informado":
-                        partes = [a.strip().title() for a in str(linha_assunto).split(",") if a.strip()]
-                        todos_assuntos.extend(partes)
+                                select_pacote = ui.select(
+                                    [
+                                        "10 Créditos (R$ 20,00)",
+                                        "30 Créditos (R$ 54,00)",
+                                        "50 Créditos (R$ 85,00)",
+                                        "100 Créditos (R$ 160,00)",
+                                        "300 Créditos (R$ 450,00)",
+                                    ],
+                                    value="10 Créditos (R$ 20,00)",
+                                    label="Qual pacote de créditos você comprou?",
+                                ).props("outlined dense color=primary").classes("w-full")
 
-            # 3. Conta a frequência de cada assunto individual
-            if todos_assuntos:
-                df_contagem = pd.DataFrame(todos_assuntos, columns=["Área/Assunto"]).value_counts().reset_index(name="Quantidade")
-            else:
-                df_contagem = pd.DataFrame()
+                                # Armazenamento temporário do arquivo enviado
+                                arquivo_comprovante_ref = {"bytes": None, "name": "", "type": ""}
 
-            # 4. Mostra os cartões de resumo (Métricas)
-            col_card1, col_card2 = st.columns(2)
-            with col_card1:
-                st.metric("Total de Processos/Livros", len(df))
-            with col_card2:
-                st.metric("Total de Assuntos Mapeados", len(df_contagem))
+                                ui.upload(
+                                    label="Anexe a imagem ou PDF do comprovante",
+                                    auto_upload=False,
+                                    on_upload=lambda e: (
+                                        arquivo_comprovante_ref.update({
+                                            "bytes": e.content.read(),
+                                            "name": e.name,
+                                            "type": e.type,
+                                        }),
+                                        ui.notify(f"Arquivo '{e.name}' anexado com sucesso!", type="positive"),
+                                    ),
+                                ).props("accept=.jpg,.png,.jpeg,.pdf color=primary flat").classes("w-full border border-dashed border-purple-300 rounded-xl p-2")
 
-            st.markdown("---")
-            
-            # 5. Renderiza o Gráfico de Barras se houver assuntos mapeados
-            if not df_contagem.empty:
-                st.write("### Temas mais Demandados nas suas Fichas")
-                st.bar_chart(
-                    data=df_contagem,
-                    x="Área/Assunto",
-                    y="Quantidade",
-                    color="#0077B6", 
-                    use_container_width=True
-                )
-                st.markdown("---")
+                                def enviar_comprovante_telegram():
+                                    comp = arquivo_comprovante_ref["bytes"]
+                                    if not comp:
+                                        ui.notify("Por favor, anexe o arquivo do comprovante.", type="warning")
+                                        return
 
-            # 6. Histórico de Obras Processadas e Opção de Download
-            st.write("### Histórico de Fichas Emitidas")
-            
-            df_exibicao = df.copy()
-            
-            df_exibicao = df_exibicao.rename(columns={
-                "data": "Data/Hora",
-                "titulo": "Título da Obra",
-                "assunto": "Assuntos Indexados"
-            })
-            
-            if "Data/Hora" in df_exibicao.columns:
-                try:
-                    df_exibicao["Data/Hora"] = pd.to_datetime(df_exibicao["Data/Hora"]).dt.strftime('%d/%m/%Y %H:%M')
-                except:
-                    pass 
+                                    try:
+                                        tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+                                        tg_chat = os.environ.get("TELEGRAM_CHAT_ID")
 
-            colunas_relatorio = ["Data/Hora", "Título da Obra", "Assuntos Indexados"]
-            df_final = df_exibicao[colunas_relatorio]
+                                        if not tg_token or not tg_chat:
+                                            ui.notify("Erro: Credenciais do Telegram não configuradas no ambiente.", type="negative")
+                                            return
 
-            # === BOTÃO DE DOWNLOAD ===
-            csv_dados = df_final.to_csv(index=False, sep=";").encode('utf-8-sig')
-            
-            st.download_button(
-                label="📥 Baixar Relatório em CSV (Excel)",
-                data=csv_dados,
-                file_name=f"produtividade_juridica_{st.session_state['usuario_atual'].split('@')[0]}.csv",
-                mime="text/csv",
-                use_container_width=True
-            )
-            
-            st.write("") 
-            
-            st.dataframe(
-                df_final, 
-                use_container_width=True,
-                hide_index=True
-            )
-        else:
-            st.info("Você ainda não possui registros de fichas geradas.")
+                                        fuso_brasilia = timezone(timedelta(hours=-3))
+                                        data_hora_br = datetime.now(fuso_brasilia).strftime("%d/%m/%Y %H:%M:%S")
+
+                                        texto_notificacao = (
+                                            f"🔥 *NOVO COMPROVANTE RECEBIDO!*\n\n"
+                                            f"📧 *E-mail do Cliente:* {app.storage.user.get('usuario_atual')}\n"
+                                            f"💰 *Pacote Escolhido:* {select_pacote.value}\n"
+                                            f"📅 *Data/Hora:* {data_hora_br}"
+                                        )
+
+                                        url_api_telegram = f"https://api.telegram.org/bot{tg_token}/sendPhoto"
+                                        ficheiro_envio = {
+                                            "photo": (
+                                                arquivo_comprovante_ref["name"],
+                                                comp,
+                                                arquivo_comprovante_ref["type"] or "image/jpeg",
+                                            )
+                                        }
+                                        dados_requisicao = {
+                                            "chat_id": tg_chat,
+                                            "caption": texto_notificacao,
+                                            "parse_mode": "Markdown",
+                                        }
+
+                                        resposta_tg = requests.post(
+                                            url_api_telegram, data=dados_requisicao, files=ficheiro_envio, timeout=15
+                                        )
+
+                                        if resposta_tg.status_code == 200:
+                                            ui.notify("Comprovante enviado com sucesso! Saldo será atualizado após validação.", type="positive")
+                                        else:
+                                            ui.notify(f"Erro na API de comunicação (Código {resposta_tg.status_code}).", type="negative")
+
+                                    except Exception as e:
+                                        ui.notify(f"Erro ao disparar arquivo de envio: {e}", type="negative")
+
+                                ui.button(
+                                    "Enviar para Restauração de Saldo",
+                                    icon="send",
+                                    on_click=enviar_comprovante_telegram,
+                                ).props("unelevated color=secondary").classes("w-full rounded-xl font-semibold py-2.5")
+
+                        # COLUNA DIREITA: Tabela de Preços & Chave PIX
+                        with ui.column().classes("w-full gap-4"):
+                            with ui.card().classes("w-full p-5 bg-purple-50/60 border border-purple-200 rounded-xl gap-3"):
+                                ui.label("🛒 Tabela de Preços Oficial").classes("text-sm font-bold text-purple-950")
+                                
+                                com_precos = [
+                                    ("10 Créditos", "R$ 20,00"),
+                                    ("30 Créditos", "R$ 54,00"),
+                                    ("50 Créditos", "R$ 85,00"),
+                                    ("100 Créditos", "R$ 160,00"),
+                                    ("300 Créditos", "R$ 450,00"),
+                                ]
+                                for qtd_c, preco_c in com_precos:
+                                    with ui.row().classes("w-full items-center justify-between border-b border-purple-200/60 py-1.5"):
+                                        ui.label(qtd_c).classes("text-sm font-medium text-slate-700")
+                                        ui.badge(preco_c, color="purple-7").classes("text-xs font-bold")
+
+                            with ui.card().classes("w-full p-4 bg-white border border-sky-200 rounded-xl gap-2"):
+                                with ui.row().classes("items-center gap-2"):
+                                    ui.icon("vpn_key", size="xs").classes("text-sky-600")
+                                    ui.label("Chave PIX (E-mail)").classes("text-xs font-bold text-slate-700 uppercase")
+                                ui.code("bibliokhancontato@gmail.com").classes("w-full text-xs")
+
+# ==========# =============================================================
+            # ABA 3: PAINEL DE PRODUTIVIDADE (CONVERTIDO PARA NICEGUI)
+            # =============================================================
+            with ui.tab_panel(tab_produtividade).classes("p-0 gap-6 flex flex-col"):
+                with ui.card().classes(
+                    "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
+                ):
+                    usuario_ativo = app.storage.user.get("usuario_atual", "Usuário")
+                    uid_atual = app.storage.user.get("user_uid", "")
+
+                    with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                        with ui.column().classes("gap-0.5"):
+                            ui.label("Painel de Produtividade").classes("text-xl font-bold text-purple-950")
+                            ui.label(f"Análise de Obras Processadas por {usuario_ativo}").classes(
+                                "text-xs text-slate-500 font-medium"
+                            )
+
+                        def atualizar_dados_produtividade():
+                            df_atualizado = api_obter_produtividade_juridica(uid_atual)
+                            tabela_produtividade.rows = df_atualizado.to_dict("records")
+                            ui.notify("Dados de produtividade atualizados!", type="info")
+
+                        ui.button(
+                            "Atualizar Dados",
+                            icon="refresh",
+                            on_click=atualizar_dados_produtividade,
+                        ).props("flat dense size=sm color=primary").classes("font-semibold")
+
+                    # Carrega dados do Firestore
+                    df_prod = api_obter_produtividade_juridica(uid_atual)
+
+                    if isinstance(df_prod, pd.DataFrame) and not df_prod.empty:
+                        # Processamento dos assuntos para contagem
+                        todos_assuntos = []
+                        for linha_assunto in df_prod["assunto"]:
+                            if linha_assunto and str(linha_assunto) != "Não informado":
+                                partes = [a.strip().title() for a in str(linha_assunto).split(",") if a.strip()]
+                                todos_assuntos.extend(partes)
+
+                        df_contagem = (
+                            pd.DataFrame(todos_assuntos, columns=["Área/Assunto"]).value_counts().reset_index(name="Quantidade")
+                            if todos_assuntos
+                            else pd.DataFrame(columns=["Área/Assunto", "Quantidade"])
+                        )
+
+                        # Cartões de Resumo (Métricas)
+                        with ui.grid(columns="1fr").classes("w-full sm:grid-cols-2 gap-4"):
+                            with ui.card().classes(
+                                "p-4 bg-[#F8F7FF] border border-purple-200 rounded-xl items-center text-center gap-1"
+                            ):
+                                ui.label("Total de Processos/Livros").classes("text-xs font-bold text-purple-900 uppercase")
+                                ui.label(f"{len(df_prod)}").classes("text-2xl font-extrabold text-purple-700")
+
+                            with ui.card().classes(
+                                "p-4 bg-sky-50 border border-sky-200 rounded-xl items-center text-center gap-1"
+                            ):
+                                ui.label("Total de Assuntos Mapeados").classes("text-xs font-bold text-sky-900 uppercase")
+                                ui.label(f"{len(df_contagem)}").classes("text-2xl font-extrabold text-sky-700")
+
+                        ui.separator().classes("bg-purple-100 my-1")
+
+                        # Preparação do DataFrame de Exibição
+                        df_exibicao = df_prod.copy()
+                        df_exibicao = df_exibicao.rename(columns={
+                            "data": "Data/Hora",
+                            "titulo": "Título da Obra",
+                            "assunto": "Assuntos Indexados",
+                        })
+
+                        if "Data/Hora" in df_exibicao.columns:
+                            try:
+                                df_exibicao["Data/Hora"] = pd.to_datetime(
+                                    df_exibicao["Data/Hora"], format="%d/%m/%Y %H:%M:%S"
+                                ).dt.strftime("%d/%m/%Y %H:%M")
+                            except Exception:
+                                pass
+
+                        colunas_relatorio = ["Data/Hora", "Título da Obra", "Assuntos Indexados"]
+                        df_final = df_exibicao[colunas_relatorio]
+
+                        # Botão de Download do Relatório CSV
+                        prefixo_email = usuario_ativo.split("@")[0] if "@" in usuario_ativo else "usuario"
+                        csv_dados = df_final.to_csv(index=False, sep=";").encode("utf-8-sig")
+
+                        ui.button(
+                            "Baixar Relatório em CSV (Excel)",
+                            icon="download",
+                            on_click=lambda: ui.download(
+                                csv_dados,
+                                filename=f"produtividade_juridica_{prefixo_email}.csv",
+                            ),
+                        ).props("unelevated color=secondary").classes("w-full rounded-xl font-semibold py-2.5")
+
+                        # Tabela Quasar formatada
+                        colunas_tabela = [
+                            {"name": "Data/Hora", "label": "Data / Hora", "field": "Data/Hora", "sortable": True, "align": "left"},
+                            {"name": "Título da Obra", "label": "Título da Obra", "field": "Título da Obra", "sortable": True, "align": "left"},
+                            {"name": "Assuntos Indexados", "label": "Assuntos Indexados", "field": "Assuntos Indexados", "sortable": True, "align": "left"},
+                        ]
+
+                        tabela_produtividade = ui.table(
+                            columns=colunas_tabela,
+                            rows=df_final.to_dict("records"),
+                            row_key="Título da Obra",
+                        ).props("flat bordered separator=horizontal").classes("w-full")
+
+                    else:
+                        with ui.row().classes("w-full items-center gap-2 p-4 bg-purple-50 rounded-xl text-purple-900"):
+                            ui.icon("info", size="sm").classes("text-purple-600")
+                            ui.label("Você ainda não possui registros de fichas geradas.").classes("text-sm font-medium")
+
+
+# =========================================================================
+# 7. INICIALIZAÇÃO DO SERVIDOR (COMPATÍVEL COM PC LOCAL E RAILWAY)
+# =========================================================================
+
+if __name__ in {"__main__", "__mp_main__"}:
+    ui.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 8080)),
+        title="Gerador de Fichas Catalográficas - VCB Senado",
+        favicon="logo_bibliokhan.ico" if os.path.exists("logo_bibliokhan.ico") else None,
+        storage_secret=os.environ.get("STORAGE_SECRET", "bibliokhan_secret_key_2026"),
+        reload=False,
+    )

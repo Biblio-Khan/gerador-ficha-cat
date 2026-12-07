@@ -1,7 +1,7 @@
 pandas
 python-docx
 requests
-streamlit>=1.38.0
+Nicegui
 starlette<=0.38.2
 gspread
 firebase-admin
