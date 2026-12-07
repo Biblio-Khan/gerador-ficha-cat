@@ -48,10 +48,11 @@ else:
 
 if not firebase_admin._apps:
     try:
-        firebase_secrets = dict(st.secrets["firebase"])
-        firebase_secrets["private_key"] = firebase_secrets["private_key"].replace("\\n", "\n")
+        # Ajusta as quebras de linha diretamente no cred_dict
+        if "private_key" in cred_dict:
+            cred_dict["private_key"] = cred_dict["private_key"].replace("\\n", "\n")
         
-        cred = credentials.Certificate(firebase_secrets)
+        cred = credentials.Certificate(cred_dict)
         firebase_admin.initialize_app(cred)
     except Exception as e:
         st.error(f"❌ Erro crítico nas credenciais do Firebase: {str(e)}")
