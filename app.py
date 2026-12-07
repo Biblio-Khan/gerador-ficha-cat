@@ -22,35 +22,23 @@ from functools import lru_cache
 
 app.add_static_files("/static", ".")
 
-
-import os
-import json
-from firebase_admin import credentials, initialize_app, firestore
-
 def inicializar_firebase():
-    # 1. Tenta carregar através da variável de ambiente (usada no Railway)
-    firebase_env = os.environ.get("FIREBASE_CREDENTIALS")
-    if firebase_env:
-        try:
-            cred_dict = json.loads(firebase_env)
-            cred = credentials.Certificate(cred_dict)
-            return initialize_app(cred)
-        except Exception as e:
-            print(f"Erro ao carregar credenciais da variável de ambiente: {e}")
-    
-    # 2. Se não houver variável, tenta carregar o arquivo local (usado no VS Code)
-    caminho_credencial = os.path.join(os.path.dirname(__file__), "credenciais.json")
-    if os.path.exists(caminho_credencial):
-        cred = credentials.Certificate(caminho_credencial)
-        return initialize_app(cred)
+    # Verifica se o Firebase já foi inicializado para evitar duplicidade
+    if not firebase_admin._apps:
+        # Pega o JSON das credenciais direto da variável de ambiente do Railway
+        firebase_json_str = os.environ.get('FIREBASE_CREDENTIALS')
         
-    # 3. Se nenhum dos dois for encontrado, exibe um erro descritivo
-    raise FileNotFoundError(
-        f"Nenhuma credencial do Firebase encontrada! Coloque o arquivo 'credenciais.json' em: {caminho_credencial} ou configure a variável FIREBASE_CREDENTIALS."
-    )
-
-# Executa a inicialização
-db = inicializar_firebase()
+        if firebase_json_str:
+            # Se for uma string JSON, converte para dicionário
+            cred_dict = json.loads(firebase_json_str)
+            cred = credentials.Certificate(cred_dict)
+            firebase_admin.initialize_app(cred)
+        else:
+            # Fallback para desenvolvimento local se necessário
+            cred = credentials.Certificate('credenciais.json')
+            firebase_admin.initialize_app(cred)
+            
+    return firestore.client()
 
 
 
