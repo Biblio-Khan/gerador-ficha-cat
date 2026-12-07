@@ -39,9 +39,11 @@ firebase_env = os.environ.get("FIREBASE_CREDENTIALS")
 
 if firebase_env:
     cred_dict = json.loads(firebase_env)
-else:
-    # Fallback para quando você rodar localmente com secrets.toml
+elif "firebase" in st.secrets:
     cred_dict = dict(st.secrets["firebase"])
+else:
+    st.error("Variável FIREBASE_CREDENTIALS não encontrada no ambiente do Railway!")
+    st.stop()
 
 if not firebase_admin._apps:
     try:
