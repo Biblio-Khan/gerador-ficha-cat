@@ -452,6 +452,8 @@ def pagina_login():
                             "Escolha uma senha", password=True, password_toggle_button=True
                         ).props("outlined dense color=primary").classes("w-full")
 
+                        import bcrypt
+
                         def acao_cadastrar():
                             db = inicializar_firebase()
                             email_limpo = (novo_email.value or "").lower().strip()
@@ -460,11 +462,19 @@ def pagina_login():
                                 ui.notify("Preencha e-mail e senha.", type="warning")
                                 return
                             try:
+                                # 1. Cria o usuário no Firebase Auth
                                 user_criado = auth.create_user(email=email_limpo, password=senha_limpa)
+                                
+                                # 2. Gera o hash seguro da senha para salvar no Firestore
+                                senha_hash = bcrypt.hashpw(senha_limpa.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                                
+                                # 3. Salva os dados no Firestore (incluindo a senha com hash)
                                 db.collection("usuarios").document(user_criado.uid).set({
                                     "email": email_limpo,
+                                    "senha": senha_hash, # <--- Salvando o hash da senha aqui!
                                     "creditos": 4,
                                 })
+                                
                                 ui.notify(
                                     "Conta criada com sucesso! 4 créditos liberados. Faça o login.",
                                     type="positive"
@@ -473,7 +483,11 @@ def pagina_login():
                                 nova_senha.value = ""
                                 tabs.set_value(aba_entrar)
                             except Exception as e:
-                                ui.notify(f"Erro ao criar conta: {e}", type="negative")
+                                erro_str = str(e)
+                                if "EMAIL_EXISTS" in erro_str or "already exists" in erro_str:
+                                    ui.notify("Este e-mail já está cadastrado. Tente fazer login.", type="warning")
+                                else:
+                                    ui.notify(f"Erro ao criar conta: {e}", type="negative")
 
                         ui.button(
                             "Criar Conta (4 Créditos Grátis)", icon="check_circle", on_click=acao_cadastrar
