@@ -24,19 +24,34 @@ app.add_static_files("/static", ".")
 
 
 import os
-from firebase_admin import credentials, initialize_app
+import json
+from firebase_admin import credentials, initialize_app, firestore
 
 def inicializar_firebase():
-    # Define o caminho absoluto exato na mesma pasta do app.py
-    caminho_credencial = os.path.join(os.path.dirname(__file__), "credenciais.json")
+    # 1. Tenta carregar através da variável de ambiente (usada no Railway)
+    firebase_env = os.environ.get("FIREBASE_CREDENTIALS")
+    if firebase_env:
+        try:
+            cred_dict = json.loads(firebase_env)
+            cred = credentials.Certificate(cred_dict)
+            return initialize_app(cred)
+        except Exception as e:
+            print(f"Erro ao carregar credenciais da variável de ambiente: {e}")
     
-    if not os.path.exists(caminho_credencial):
-        raise FileNotFoundError(f"Arquivo 'credenciais.json' não foi encontrado em: {caminho_credencial}")
+    # 2. Se não houver variável, tenta carregar o arquivo local (usado no VS Code)
+    caminho_credencial = os.path.join(os.path.dirname(__file__), "credenciais.json")
+    if os.path.exists(caminho_credencial):
+        cred = credentials.Certificate(caminho_credencial)
+        return initialize_app(cred)
         
-    cred = credentials.Certificate(caminho_credencial)
-    return initialize_app(cred)
+    # 3. Se nenhum dos dois for encontrado, exibe um erro descritivo
+    raise FileNotFoundError(
+        f"Nenhuma credencial do Firebase encontrada! Coloque o arquivo 'credenciais.json' em: {caminho_credencial} ou configure a variável FIREBASE_CREDENTIALS."
+    )
 
+# Executa a inicialização
 db = inicializar_firebase()
+
 
 
 # =========================================================================
