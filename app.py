@@ -498,7 +498,7 @@ def pagina_login():
 # 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
 # =========================================================================
 
-def criar_layout_base(titulo_pagina: str = "BiblioKhan"):
+def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
     aplicar_tema_bibliokhan()
 
     # Cabeçalho superior em degradê Roxo -> Azul Tech
