@@ -9,7 +9,7 @@ from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, Cm
 from docx.enum.table import WD_TABLE_ALIGNMENT
-import firebase_admin
+import firebase_admin 
 from firebase_admin import auth, credentials, firestore
 from google.oauth2 import service_account
 from datetime import datetime, timezone, timedelta
@@ -23,18 +23,21 @@ from functools import lru_cache
 app.add_static_files("/static", ".")
 
 def inicializar_firebase():
-    # Verifica se o Firebase já foi inicializado para evitar duplicidade
     if not firebase_admin._apps:
-        # Pega o JSON das credenciais direto da variável de ambiente do Railway
         firebase_json_str = os.environ.get('FIREBASE_CREDENTIALS')
         
         if firebase_json_str:
-            # Se for uma string JSON, converte para dicionário
-            cred_dict = json.loads(firebase_json_str)
+            try:
+                # Tenta converter a string JSON direto
+                cred_dict = json.loads(firebase_json_str)
+            except json.JSONDecodeError:
+                # Se houver falha de formatação/aspas no Railway, limpa a string
+                cleaned_str = firebase_json_str.strip().strip("'").strip('"')
+                cred_dict = json.loads(cleaned_str)
+                
             cred = credentials.Certificate(cred_dict)
             firebase_admin.initialize_app(cred)
         else:
-            # Fallback para desenvolvimento local se necessário
             cred = credentials.Certificate('credenciais.json')
             firebase_admin.initialize_app(cred)
             
@@ -277,16 +280,54 @@ def gerar_docx_referencias_lote(lote_fichas: list) -> io.BytesIO:
 # 4. AUTENTICAÇÃO & TELA DE LOGIN PROFISSIONAL (/login)
 # =========================================================================
 
+import bcrypt
+from google.cloud.firestore_v1.base_query import FieldFilter
+
 def verificar_login_firebase(email: str, senha: str) -> bool:
+    db = inicializar_firebase()
     try:
-        user = auth.get_user_by_email(email.strip())
-        app.storage.user["logado"] = True
-        app.storage.user["usuario_atual"] = user.email
-        app.storage.user["user_uid"] = user.uid
-        atualizar_saldo_usuario(user.uid)
-        return True
-    except Exception:
-        ui.notify("Acesso negado: E-mail não cadastrado ou credenciais inválidas.", type="negative")
+        # Busca o usuário no Firestore pelo e-mail
+        usuarios_ref = db.collection('usuarios').where(filter=FieldFilter('email', '==', email.strip().lower())).stream()
+        
+        usuario_encontrado = None
+        for doc in usuarios_ref:
+            usuario_encontrado = doc.to_dict()
+            usuario_encontrado['id'] = doc.id
+            break
+            
+        if not usuario_encontrado:
+            ui.notify("Acesso negado: E-mail não cadastrado.", type="negative")
+            return False
+            
+        # Pega o hash da senha armazenado no Firestore
+        senha_hash_banco = usuario_encontrado.get('senha')
+        
+        if not senha_hash_banco:
+            ui.notify("Erro: Conta sem senha configurada.", type="negative")
+            return False
+            
+        # Compara a senha digitada (bytes) com o hash salvo no banco
+        if bcrypt.checkpw(senha.encode('utf-8'), senha_hash_banco.encode('utf-8')):
+            app.storage.user["logado"] = True
+            app.storage.user["usuario_atual"] = usuario_encontrado.get('email')
+            app.storage.user["user_uid"] = usuario_encontrado.get('id')
+            
+            # Se a sua função atualizar_saldo_usuario existir, ela roda aqui:
+            if 'atualizar_saldo_usuario' in globals():
+                try:
+                    atualizar_saldo_usuario(usuario_encontrado.get('id'))
+                except Exception:
+                    pass
+                    
+            ui.notify("Bem-vindo ao BiblioKhan!", type="positive")
+            return True
+        else:
+            ui.notify("Acesso negado: Senha incorreta.", type="negative")
+            return False
+            
+    except Exception as e:
+        print(f"Erro no login: {e}")
+        ui.notify("Erro ao processar o login no banco de dados.", type="negative")
         return False
 
 
