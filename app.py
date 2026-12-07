@@ -33,6 +33,15 @@ with st.sidebar:
     st.write("bibliokhancontato@gmail.com")
     st.markdown("---")
 
+# Tenta pegar da variável de ambiente do Railway primeiro
+firebase_env = os.environ.get("FIREBASE_CREDENTIALS")
+
+if firebase_env:
+    cred_dict = json.loads(firebase_env)
+else:
+    # Fallback para quando você rodar localmente com secrets.toml
+    cred_dict = dict(st.secrets["firebase"])
+
 if not firebase_admin._apps:
     try:
         firebase_secrets = dict(st.secrets["firebase"])
