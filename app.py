@@ -92,6 +92,7 @@ def aplicar_tema_bibliokhan():
 def atualizar_saldo_usuario(uid: str) -> int:
     if not uid:
         return 0
+    db = inicializar_firebase() # <--- Inicializa o banco aqui
     try:
         doc_ref = db.collection("usuarios").document(uid)
         doc = doc_ref.get()
@@ -105,7 +106,7 @@ def atualizar_saldo_usuario(uid: str) -> int:
             doc_ref.set({
                 "email": email_usuario,
                 "creditos": saldo
-            })
+            }, merge=True)
 
         app.storage.user["creditos_ativos"] = saldo
         return saldo
@@ -118,6 +119,7 @@ def descontar_credito_usuario(uid: str):
     if not uid:
         ui.notify("Erro: UID do usuário não foi localizado no sistema.", type="negative")
         return None
+    db = inicializar_firebase() # <--- Inicializa o banco aqui
     try:
         doc_ref = db.collection("usuarios").document(uid)
         doc = doc_ref.get()
@@ -146,6 +148,7 @@ def descontar_credito_usuario(uid: str):
 def salvar_historico_firestore(
     uid_usuario: str, email_usuario: str, titulo_livro: str, assuntos_lista: list
 ) -> bool:
+    db = inicializar_firebase() # <--- Inicializa o banco aqui
     try:
         db.collection("historico").add({
             "uid": uid_usuario,
@@ -161,6 +164,7 @@ def salvar_historico_firestore(
 
 
 def api_obter_produtividade_juridica(uid_usuario: str) -> pd.DataFrame:
+    db = inicializar_firebase() # <--- Inicializa o banco aqui
     try:
         docs = db.collection("historico").where("uid", "==", uid_usuario).stream()
         lista_dados = []
