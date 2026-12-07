@@ -527,6 +527,7 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
             if app.storage.user.get("logado"):
                 uid = app.storage.user.get("user_uid")
                 saldo = atualizar_saldo_usuario(uid)
+                usuario_email = app.storage.user.get("usuario_atual", "")
                 ui.label(f"Créditos: {saldo}").classes("text-sm font-bold text-purple-900")
                 
                 ui.button("Sair", on_click=lambda: fazer_logout(), icon="logout").props("flat color=negative").classes("w-full mt-4")
