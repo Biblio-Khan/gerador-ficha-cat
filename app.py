@@ -498,12 +498,8 @@ def pagina_login():
 # 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
 # =========================================================================
 
-def criar_layout_logado(titulo_pagina: str = "Gerador de Fichas Catalográficas - VCB Senado"):
+def criar_layout_base(titulo_pagina: str = "BiblioKhan"):
     aplicar_tema_bibliokhan()
-
-    uid = app.storage.user.get("user_uid")
-    usuario_email = app.storage.user.get("usuario_atual", "")
-    saldo = atualizar_saldo_usuario(uid)
 
     # Cabeçalho superior em degradê Roxo -> Azul Tech
     with ui.header().classes("bibliokhan-gradient text-white items-center justify-between px-6 py-3 shadow-md"):
@@ -526,6 +522,17 @@ def criar_layout_logado(titulo_pagina: str = "Gerador de Fichas Catalográficas 
             ui.label("bibliokhancontato@gmail.com").classes("text-xs text-sky-600 break-all")
 
             ui.separator().classes("bg-purple-100 my-2")
+
+            # Aqui você pode verificar se o usuário está logado para mostrar o saldo ou opções de login
+            if app.storage.user.get("logado"):
+                uid = app.storage.user.get("user_uid")
+                saldo = atualizar_saldo_usuario(uid)
+                ui.label(f"Créditos: {saldo}").classes("text-sm font-bold text-purple-900")
+                
+                ui.button("Sair", on_click=lambda: fazer_logout(), icon="logout").props("flat color=negative").classes("w-full mt-4")
+            else:
+                ui.label("Faça login para acessar os recursos.").classes("text-xs text-gray-500")
+                ui.button("Entrar", on_click=lambda: ui.navigate.to("/login"), icon="login").props("unelevated color=primary").classes("w-full mt-2")
 
             # Card de Perfil e Créditos Disponíveis
             with ui.card().classes("w-full p-3.5 bg-[#F8F7FF] border border-purple-200 shadow-xs rounded-xl gap-2"):
