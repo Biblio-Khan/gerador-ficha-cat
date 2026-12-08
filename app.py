@@ -392,9 +392,10 @@ def pagina_login():
                     ui.badge("ABNT NBR 6023", color="purple-5").classes("px-3 py-1 text-xs font-semibold")
                     ui.badge("Exportação DOCX", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
 
+            # Rodapé institucional com autoria e suporte
             with ui.column().classes("gap-1 text-xs text-purple-200"):
-                ui.label("Suporte Técnico & Institucional")
-                ui.label("bibliokhancontato@gmail.com").classes("text-white font-semibold")
+                ui.label("Criado por: Bibliotecária Sabrina Lobeu").classes("text-white font-medium")
+                ui.label("Suporte Técnico: bibliokhancontato@gmail.com").classes("text-purple-200")
 
         # COLUNA DIREITA: Card de Login / Cadastro
         with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 min-h-screen bg-[#F8F7FF]"):
@@ -451,6 +452,22 @@ def pagina_login():
                         nova_senha = ui.input(
                             "Escolha uma senha", password=True, password_toggle_button=True
                         ).props("outlined dense color=primary").classes("w-full")
+
+                        def acao_cadastrar_conta():
+                            if not novo_email.value or not nova_senha.value:
+                                ui.notify("Preencha todos os campos para se cadastrar.", type="warning")
+                                return
+                            cadastrar_usuario_firebase(novo_email.value, nova_senha.value)
+
+                        nova_senha.on("keydown.enter", acao_cadastrar_conta)
+
+                        ui.button("Criar Conta (Ganhe 4 Créditos)", icon="person_add", on_click=acao_cadastrar_conta).props(
+                            "unelevated color=secondary"
+                        ).classes("w-full py-2.5 font-semibold rounded-xl shadow-md mt-1")
+
+                        ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
+                            "text-[11px] text-slate-400 text-center mt-1"
+                        )
 
                         import bcrypt
 
