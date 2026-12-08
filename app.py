@@ -338,15 +338,6 @@ def pagina_login():
         ui.navigate.to("/")
         return
 
-    # Injetando estilo CSS personalizado com degradê suave e confortável
-    ui.add_head_html("""
-        <style>
-            .bibliokhan-soft-gradient {
-                background: linear-gradient(135deg, #7C3AED 0%, #3B82F6 100%);
-            }
-        </style>
-    """)
-
     # Modal de recuperação de senha
     with ui.dialog() as dialog_senha, ui.card().classes("p-6 max-w-md rounded-2xl border-t-4 border-purple-600"):
         with ui.row().classes("items-center gap-2 mb-2"):
@@ -356,17 +347,17 @@ def pagina_login():
             "Como medida de segurança, a alteração de credenciais é validada diretamente pela administração. "
             "Para redefinir sua senha, entre em contato com o suporte técnico:"
         ).classes("text-sm text-slate-600 leading-relaxed")
-        ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-purple-600 mt-2")
+        ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-sky-600 mt-2")
         with ui.row().classes("w-full justify-end mt-4"):
-            ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=purple-700")
+            ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
 
     # Container principal Split-Screen
     with ui.row().classes("w-full min-h-screen m-0 p-0 flex flex-wrap lg:flex-nowrap"):
 
-        # COLUNA ESQUERDA: Painel Institucional Suave (BiblioKhan)
+        # COLUNA ESQUERDA: Card/Painel Institucional em Roxo Suave (#7C3AED)
         with ui.column().classes(
-            "w-full lg:w-5/12 bibliokhan-soft-gradient text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-xl"
-        ):
+            "w-full lg:w-5/12 text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-xl"
+        ).style("background-color: #7C3AED;"):
             with ui.column().classes("gap-5"):
                 if os.path.exists("logo_bibliokhan.png"):
                     with ui.card().classes("p-2 bg-white/95 rounded-2xl shadow-md w-fit mb-2"):
@@ -381,16 +372,16 @@ def pagina_login():
                 # Texto narrativo institucional sobre a BiblioKhan
                 ui.label(
                     "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
-                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão AACR2 "
+                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão VCB Senado "
                     "e as normas ABNT NBR 6023 — à agilidade que você precisa no dia a dia, reduzindo o tempo "
                     "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
                 ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
                 # Badges tecnológicos
                 with ui.row().classes("gap-2 mt-2 flex-wrap"):
-                    ui.badge("Padrão AACR2", color="purple-6").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("Normas ABNT NBR 6023", color="indigo-6").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("Fichas Automatizadas", color="purple-7").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Padrão VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Normas ABNT NBR 6023", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Fichas Automatizadas", color="purple-9").classes("px-3 py-1 text-xs font-semibold")
 
             # Rodapé institucional com autoria
             with ui.column().classes("gap-1 text-xs text-purple-100 mt-8 lg:mt-0"):
@@ -400,7 +391,7 @@ def pagina_login():
         # COLUNA DIREITA: Card de Login / Cadastro centralizado
         with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 lg:p-12 min-h-screen bg-[#F8F7FF]"):
             with ui.card().classes(
-                "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100"
+                "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-200"
             ):
                 if os.path.exists("logo_bibliokhan.png"):
                     ui.image("/static/logo_bibliokhan.png").classes("w-20 mx-auto mb-3 lg:hidden rounded-lg")
@@ -421,10 +412,10 @@ def pagina_login():
 
                     # --- PAINEL 1: ENTRAR ---
                     with ui.tab_panel(aba_entrar).classes("p-0 gap-4 flex flex-col"):
-                        email_login = ui.input("E-mail de Usuário").props("outlined dense color=purple").classes("w-full")
+                        email_login = ui.input("E-mail de Usuário").props("outlined dense color=primary").classes("w-full")
                         senha_login = ui.input(
                             "Senha de Acesso", password=True, password_toggle_button=True
-                        ).props("outlined dense color=purple").classes("w-full")
+                        ).props("outlined dense color=primary").classes("w-full")
 
                         def acao_entrar():
                             if not email_login.value or not senha_login.value:
@@ -436,22 +427,22 @@ def pagina_login():
 
                         senha_login.on("keydown.enter", acao_entrar)
 
-                        # Botão principal em tom de roxo sólido (#7C3AED)
+                        # Botão na cor original do tema (primary)
                         ui.button("Entrar no Sistema", icon="arrow_forward", on_click=acao_entrar).props(
-                            "unelevated color=purple-700"
+                            "unelevated color=primary"
                         ).classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
 
                         ui.button(
                             "Esqueceu sua senha ou quer trocar a senha provisória?",
                             on_click=dialog_senha.open
-                        ).props("flat dense no-caps size=sm color=purple-800").classes("w-full mt-1")
+                        ).props("flat dense no-caps size=sm color=secondary").classes("w-full mt-1")
 
                     # --- PAINEL 2: CRIAR CONTA ---
                     with ui.tab_panel(aba_cadastrar).classes("p-0 gap-4 flex flex-col"):
-                        novo_email = ui.input("Novo E-mail").props("outlined dense color=purple").classes("w-full")
+                        novo_email = ui.input("Novo E-mail").props("outlined dense color=primary").classes("w-full")
                         nova_senha = ui.input(
                             "Escolha uma senha", password=True, password_toggle_button=True
-                        ).props("outlined dense color=purple").classes("w-full")
+                        ).props("outlined dense color=primary").classes("w-full")
 
                         def acao_cadastrar():
                             db = inicializar_firebase()
@@ -484,10 +475,10 @@ def pagina_login():
 
                         nova_senha.on("keydown.enter", acao_cadastrar)
 
-                        # Botão de cadastro também em roxo harmônico
+                        # Botão de cadastro na cor original do tema (secondary)
                         ui.button(
                             "Criar Conta (4 Créditos Grátis)", icon="check_circle", on_click=acao_cadastrar
-                        ).props("unelevated color=purple-600").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
+                        ).props("unelevated color=secondary").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
 
                         ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
                             "text-[11px] text-slate-400 text-center mt-1"
