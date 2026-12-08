@@ -351,12 +351,12 @@ def pagina_login():
         with ui.row().classes("w-full justify-end mt-4"):
             ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
 
-    # Container principal Split-Screen com altura fixa de tela e largura total
-    with ui.row().classes("w-screen h-screen m-0 p-0 no-wrap"):
+    # Container principal garantindo visibilidade total em largura e altura miníma
+    with ui.row().classes("w-full min-h-screen m-0 p-0 flex flex-wrap lg:flex-nowrap"):
 
         # COLUNA ESQUERDA: Painel Institucional BiblioKhan
         with ui.column().classes(
-            "hidden lg:flex lg:w-5/12 h-full bibliokhan-gradient text-white p-12 justify-between shadow-2xl"
+            "w-full lg:w-5/12 bibliokhan-gradient text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-2xl"
         ):
             with ui.column().classes("gap-4"):
                 if os.path.exists("logo_bibliokhan.png"):
@@ -380,12 +380,12 @@ def pagina_login():
                     ui.badge("Exportação DOCX", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
 
             # Rodapé institucional com autoria e suporte
-            with ui.column().classes("gap-1 text-xs text-purple-200"):
+            with ui.column().classes("gap-1 text-xs text-purple-200 mt-8 lg:mt-0"):
                 ui.label("Criado por: Bibliotecária Sabrina Lobeu").classes("text-white font-medium")
                 ui.label("Suporte Técnico: bibliokhancontato@gmail.com").classes("text-purple-200")
 
-        # COLUNA DIREITA: Card de Login / Cadastro (Com scroll interno caso a tela seja menor)
-        with ui.column().classes("w-full lg:w-7/12 h-full items-center justify-center p-6 bg-[#F8F7FF] overflow-y-auto"):
+        # COLUNA DIREITA: Card de Login / Cadastro centralizado
+        with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 lg:p-12 min-h-screen bg-[#F8F7FF]"):
             with ui.card().classes(
                 "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100"
             ):
@@ -448,19 +448,13 @@ def pagina_login():
                                 ui.notify("Preencha e-mail e senha.", type="warning")
                                 return
                             try:
-                                # 1. Cria o usuário no Firebase Auth
                                 user_criado = auth.create_user(email=email_limpo, password=senha_limpa)
-                                
-                                # 2. Gera o hash seguro da senha com bcrypt
                                 senha_hash = bcrypt.hashpw(senha_limpa.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                                
-                                # 3. Salva os dados no Firestore com 4 créditos grátis
                                 db.collection("usuarios").document(user_criado.uid).set({
                                     "email": email_limpo,
                                     "senha": senha_hash,
                                     "creditos": 4,
                                 })
-                                
                                 ui.notify(
                                     "Conta criada com sucesso! 4 créditos liberados. Faça o login.",
                                     type="positive"
@@ -484,7 +478,6 @@ def pagina_login():
                         ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
                             "text-[11px] text-slate-400 text-center mt-1"
                         )
-
 # =========================================================================
 # 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
 # =========================================================================
