@@ -343,6 +343,9 @@ def realizar_logout():
     ui.navigate.to("/login")
 
 
+import bcrypt
+import os
+
 @ui.page("/login")
 def pagina_login():
     aplicar_tema_bibliokhan()
@@ -453,24 +456,6 @@ def pagina_login():
                             "Escolha uma senha", password=True, password_toggle_button=True
                         ).props("outlined dense color=primary").classes("w-full")
 
-                        def acao_cadastrar_conta():
-                            if not novo_email.value or not nova_senha.value:
-                                ui.notify("Preencha todos os campos para se cadastrar.", type="warning")
-                                return
-                            cadastrar_usuario_firebase(novo_email.value, nova_senha.value)
-
-                        nova_senha.on("keydown.enter", acao_cadastrar_conta)
-
-                        ui.button("Criar Conta (Ganhe 4 Créditos)", icon="person_add", on_click=acao_cadastrar_conta).props(
-                            "unelevated color=secondary"
-                        ).classes("w-full py-2.5 font-semibold rounded-xl shadow-md mt-1")
-
-                        ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
-                            "text-[11px] text-slate-400 text-center mt-1"
-                        )
-
-                        import bcrypt
-
                         def acao_cadastrar():
                             db = inicializar_firebase()
                             email_limpo = (novo_email.value or "").lower().strip()
@@ -482,13 +467,13 @@ def pagina_login():
                                 # 1. Cria o usuário no Firebase Auth
                                 user_criado = auth.create_user(email=email_limpo, password=senha_limpa)
                                 
-                                # 2. Gera o hash seguro da senha para salvar no Firestore
+                                # 2. Gera o hash seguro da senha com bcrypt
                                 senha_hash = bcrypt.hashpw(senha_limpa.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
                                 
-                                # 3. Salva os dados no Firestore (incluindo a senha com hash)
+                                # 3. Salva os dados no Firestore com 4 créditos grátis
                                 db.collection("usuarios").document(user_criado.uid).set({
                                     "email": email_limpo,
-                                    "senha": senha_hash, # <--- Salvando o hash da senha aqui!
+                                    "senha": senha_hash,
                                     "creditos": 4,
                                 })
                                 
@@ -506,9 +491,15 @@ def pagina_login():
                                 else:
                                     ui.notify(f"Erro ao criar conta: {e}", type="negative")
 
+                        nova_senha.on("keydown.enter", acao_cadastrar)
+
                         ui.button(
                             "Criar Conta (4 Créditos Grátis)", icon="check_circle", on_click=acao_cadastrar
                         ).props("unelevated color=secondary").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
+
+                        ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
+                            "text-[11px] text-slate-400 text-center mt-1"
+                        )
 
 
 # =========================================================================
