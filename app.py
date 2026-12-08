@@ -372,14 +372,14 @@ def pagina_login():
                 # Texto narrativo institucional sobre a BiblioKhan
                 ui.label(
                     "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
-                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão VCB Senado "
-                    "e as normas ABNT NBR 6023 — à agilidade que você precisa no dia a dia, reduzindo o tempo "
+                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão AACR2" \
+                    "E a conformidade com as normas ABNT — trazendo à agilidade que você precisa no dia a dia, reduzindo o tempo "
                     "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
                 ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
                 # Badges tecnológicos
                 with ui.row().classes("gap-2 mt-2 flex-wrap"):
-                    ui.badge("Padrão VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Padrão AACR2", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
                     ui.badge("Normas ABNT NBR 6023", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
                     ui.badge("Fichas Automatizadas", color="purple-9").classes("px-3 py-1 text-xs font-semibold")
 
@@ -513,7 +513,6 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
                 uid = app.storage.user.get("user_uid")
                 saldo = atualizar_saldo_usuario(uid)
                 usuario_email = app.storage.user.get("usuario_atual", "")
-                ui.label(f"Créditos: {saldo}").classes("text-sm font-bold text-purple-900")
             else:
                 ui.label("Faça login para acessar os recursos.").classes("text-xs text-gray-500")
                 ui.button("Entrar", on_click=lambda: ui.navigate.to("/login"), icon="login").props("unelevated color=primary").classes("w-full mt-2")
