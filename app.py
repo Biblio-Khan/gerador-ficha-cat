@@ -338,69 +338,81 @@ def pagina_login():
         ui.navigate.to("/")
         return
 
+    # Injetando estilo CSS personalizado para um degradê mais suave e confortável aos olhos
+    ui.add_head_html("""
+        <style>
+            .bibliokhan-soft-gradient {
+                background: linear-gradient(135deg, #6B46C1 0%, #3B82F6 100%);
+            }
+        </style>
+    """)
+
     # Modal de recuperação de senha
-    with ui.dialog() as dialog_senha, ui.card().classes("p-6 max-w-md rounded-2xl border-t-4 border-purple-700"):
+    with ui.dialog() as dialog_senha, ui.card().classes("p-6 max-w-md rounded-2xl border-t-4 border-purple-600"):
         with ui.row().classes("items-center gap-2 mb-2"):
-            ui.icon("vpn_key", size="sm").classes("text-purple-700")
+            ui.icon("vpn_key", size="sm").classes("text-purple-600")
             ui.label("Recuperação de Acesso").classes("text-lg font-bold text-slate-800")
         ui.label(
             "Como medida de segurança, a alteração de credenciais é validada diretamente pela administração. "
-            "Para redefinir sua senha, entre em contato diretamente com o suporte técnico:"
+            "Para redefinir sua senha, entre em contato com o suporte técnico:"
         ).classes("text-sm text-slate-600 leading-relaxed")
         ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-sky-600 mt-2")
         with ui.row().classes("w-full justify-end mt-4"):
             ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
 
-    # Container principal garantindo visibilidade total em largura e altura miníma
+    # Container principal Split-Screen
     with ui.row().classes("w-full min-h-screen m-0 p-0 flex flex-wrap lg:flex-nowrap"):
 
-        # COLUNA ESQUERDA: Painel Institucional BiblioKhan
+        # COLUNA ESQUERDA: Painel Institucional Suave (Foco em BiblioKhan)
         with ui.column().classes(
-            "w-full lg:w-5/12 bibliokhan-gradient text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-2xl"
+            "w-full lg:w-5/12 bibliokhan-soft-gradient text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-xl"
         ):
-            with ui.column().classes("gap-4"):
+            with ui.column().classes("gap-5"):
                 if os.path.exists("logo_bibliokhan.png"):
-                    with ui.card().classes("p-2 bg-white/95 rounded-2xl shadow-lg w-fit mb-2"):
+                    with ui.card().classes("p-2 bg-white/95 rounded-2xl shadow-md w-fit mb-2"):
                         ui.image("/static/logo_bibliokhan.png").classes("w-28 rounded-xl")
 
                 ui.label("BiblioKhan").classes("text-4xl font-extrabold tracking-tight text-white")
-                ui.label("Inteligência e Automação para Bibliotecas").classes(
-                    "text-lg font-medium text-[#B19FFB]"
+                ui.label("O ecossistema inteligente para o profissional bibliotecário").classes(
+                    "text-lg font-medium text-purple-100"
                 )
-                ui.separator().classes("bg-white/20 my-4")
+                ui.separator().classes("bg-white/20 my-2")
+                
+                # Texto narrativo institucional sobre a BiblioKhan
                 ui.label(
-                    "Assistente inteligente para geração de fichas catalográficas no padrão VCB Senado "
-                    "e referências bibliográficas conforme a ABNT NBR 6023."
-                ).classes("text-sm text-slate-100 leading-relaxed")
+                    "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
+                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão VCB Senado "
+                    "e as normas ABNT NBR 6023 — à agilidade que você precisa no dia a dia, reduzindo o tempo "
+                    "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
+                ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
-                # Badges tecnológicos em Azul Tech e Lilás
-                with ui.row().classes("gap-2 mt-4 flex-wrap"):
-                    ui.badge("VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("ABNT NBR 6023", color="purple-5").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("Exportação DOCX", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
+                # Badges tecnológicos
+                with ui.row().classes("gap-2 mt-2 flex-wrap"):
+                    ui.badge("Padrão VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Normas ABNT NBR 6023", color="purple-5").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Fichas Automatizadas", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
 
-            # Rodapé institucional com autoria e suporte
-            with ui.column().classes("gap-1 text-xs text-purple-200 mt-8 lg:mt-0"):
-                ui.label("Criado por: Bibliotecária Sabrina Lobeu").classes("text-white font-medium")
-                ui.label("Suporte Técnico: bibliokhancontato@gmail.com").classes("text-purple-200")
+            # Rodapé institucional com autoria
+            with ui.column().classes("gap-1 text-xs text-purple-100 mt-8 lg:mt-0"):
+                ui.label("Criado por: Bibliotecária Sabrina Lobeu").classes("text-white font-semibold")
+                ui.label("Suporte Institucional: bibliokhancontato@gmail.com").classes("text-purple-200")
 
         # COLUNA DIREITA: Card de Login / Cadastro centralizado
         with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 lg:p-12 min-h-screen bg-[#F8F7FF]"):
             with ui.card().classes(
                 "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100"
             ):
-                # Logo compacta para telas mobile/tablet
                 if os.path.exists("logo_bibliokhan.png"):
                     ui.image("/static/logo_bibliokhan.png").classes("w-20 mx-auto mb-3 lg:hidden rounded-lg")
 
                 with ui.row().classes("items-center gap-2 mb-1"):
-                    ui.icon("lock", size="sm").classes("text-purple-700")
+                    ui.icon("lock", size="sm").classes("text-purple-600")
                     ui.label("Área do Cliente").classes("text-2xl font-bold text-slate-800")
-                ui.label("Faça o login para acessar o Assistente de Catalogação.").classes(
+                ui.label("Acesse sua conta para continuar catalogando.").classes(
                     "text-sm text-slate-500 mb-4"
                 )
 
-                # Abas estilizadas com destaque lilás (#B19FFB)
+                # Abas estilizadas
                 with ui.tabs().classes("w-full text-slate-700 border-b border-purple-100") as tabs:
                     aba_entrar = ui.tab("Entrar", icon="login")
                     aba_cadastrar = ui.tab("Criar Conta", icon="person_add")
@@ -502,9 +514,7 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
                 ui.image("/static/logo_bibliokhan.png").classes("w-32 mx-auto mb-1 rounded-xl")
 
             ui.label("BiblioKhan").classes("text-xl font-extrabold text-purple-950")
-            ui.label("Inteligência e Automação para Bibliotecas").classes("text-xs font-semibold text-purple-700")
-            ui.label("bibliokhancontato@gmail.com").classes("text-xs text-sky-600 break-all")
-
+            
             ui.separator().classes("bg-purple-100 my-2")
 
             # Aqui você pode verificar se o usuário está logado para mostrar o saldo ou opções de login
