@@ -404,7 +404,7 @@ def pagina_login():
                 )
 
                 # Abas estilizadas
-                with ui.tabs().classes("w-full text-slate-700 border-b border-purple-100") as tabs:
+                with ui.tabs ().classes("w-full text-slate-700 border-b border-purple-100") as tabs:
                     aba_entrar = ui.tab("Entrar", icon="login")
                     aba_cadastrar = ui.tab("Criar Conta", icon="person_add")
 
@@ -1713,274 +1713,268 @@ def pagina_admin():
         ui.separator().classes("my-6")
         ui.button("Voltar ao Sistema", icon="arrow_back", on_click=lambda: ui.navigate.to("/")).props("flat color=secondary")
 
-# =============================================================
-# ABA 2: COMPRA E GESTÃO DE CRÉDITOS
-# =============================================================
-with ui.tab_panel(tab_financeiro).classes("p-0 gap-6 flex flex-col"):
-    with ui.card().classes(
-        "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
-    ):
-        with ui.row().classes("items-center gap-2"):
-            ui.icon("credit_card", size="sm").classes("text-purple-700")
-            ui.label("Gestão Financeira e Saldo").classes("text-lg font-bold text-purple-950")
+        with ui.tab_panel(tab_financeiro).classes("p-0 gap-6 flex flex-col"):
+            with ui.card().classes(
+                "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
+            ):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("credit_card", size="sm").classes("text-purple-700")
+                    ui.label("Gestão Financeira e Saldo").classes("text-lg font-bold text-purple-950")
 
-        # Grid de 2 colunas para Sincronização/Comprovante e Tabela de Preços
-        with ui.grid(columns="1fr").classes("w-full lg:grid-cols-2 gap-6 items-start"):
+                # Grid de 2 colunas para Sincronização/Comprovante e Tabela de Preços
+                with ui.grid(columns="1fr").classes("w-full lg:grid-cols-2 gap-6 items-start"):
 
-            # COLUNA ESQUERDA: Sincronização & Envio de Comprovante PIX
-            with ui.column().classes("w-full gap-5"):
+                    # COLUNA ESQUERDA: Sincronização & Envio de Comprovante PIX
+                    with ui.column().classes("w-full gap-5"):
+                            
+                        # Bloco de Sincronização
+                        with ui.column().classes("w-full p-4 bg-[#F8F7FF] rounded-xl border border-purple-200 gap-3"):
+                            ui.label("🔄 Sincronização de Saldo").classes("text-sm font-bold text-purple-950")
+                            ui.markdown(
+                                f"Seu sistema está vinculado ao e-mail: **{app.storage.user.get('usuario_atual')}**"
+                            ).classes("text-xs text-slate-600")
 
-                # Bloco de Sincronização
-                with ui.column().classes("w-full p-4 bg-[#F8F7FF] rounded-xl border border-purple-200 gap-3"):
-                    ui.label("🔄 Sincronização de Saldo").classes("text-sm font-bold text-purple-950")
-                    ui.markdown(
-                        f"Seu sistema está vinculado ao e-mail: **{app.storage.user.get('usuario_atual')}**"
-                    ).classes("text-xs text-slate-600")
+                            def sincronizar_saldo_local():
+                                uid = app.storage.user.get("user_uid")
+                                novo_val = atualizar_saldo_usuario(uid)
+                                label_saldo.set_text(str(novo_val))
+                                ui.notify(f"Saldo atualizado com sucesso! ({novo_val} créditos)", type="positive")
 
-                    def sincronizar_saldo_local():
-                        uid = app.storage.user.get("user_uid")
-                        novo_val = atualizar_saldo_usuario(uid)
-                        label_saldo.set_text(str(novo_val))
-                        ui.notify(f"Saldo atualizado com sucesso! ({novo_val} créditos)", type="positive")
+                            ui.button(
+                                "Atualizar meu Saldo",
+                                icon="sync",
+                                on_click=sincronizar_saldo_local,
+                            ).props("unelevated color=primary size=sm").classes("rounded-lg font-semibold")
+
+                        ui.separator().classes("bg-purple-100 my-1")
+
+                        # Bloco de Envio de Comprovante PIX
+                        with ui.column().classes("w-full gap-3"):
+                            ui.label("📩 Envio de Comprovante PIX").classes("text-sm font-bold text-purple-950")
+                            ui.label(
+                                "Após realizar o pagamento via PIX, selecione o pacote e anexe o comprovante."
+                            ).classes("text-xs text-slate-500")
+
+                            email_cliente_input = ui.input(
+                                "E-mail de Cadastro no Sistema",
+                                value=app.storage.user.get("usuario_atual", ""),
+                            ).props("outlined dense readonly color=primary").classes("w-full")
+
+                            select_pacote = ui.select(
+                                [
+                                    "10 Créditos (R$ 20,00)",
+                                    "30 Créditos (R$ 54,00)",
+                                    "50 Créditos (R$ 85,00)",
+                                    "100 Créditos (R$ 160,00)",
+                                    "300 Créditos (R$ 450,00)",
+                                ],
+                                value="10 Créditos (R$ 20,00)",
+                                label="Qual pacote de créditos você comprou?",
+                            ).props("outlined dense color=primary").classes("w-full")
+
+                            # Armazenamento temporário do arquivo enviado
+                            arquivo_comprovante_ref = {"bytes": None, "name": "", "type": ""}
+
+                            ui.upload(
+                                label="Anexe a imagem ou PDF do comprovante",
+                                auto_upload=False,
+                                on_upload=lambda e: (
+                                    arquivo_comprovante_ref.update({
+                                        "bytes": e.content.read(),
+                                        "name": e.name,
+                                        "type": e.type,
+                                    }),
+                                    ui.notify(f"Arquivo '{e.name}' anexado com sucesso!", type="positive"),
+                                ),
+                            ).props("accept=.jpg,.png,.jpeg,.pdf color=primary flat").classes("w-full border border-dashed border-purple-300 rounded-xl p-2")
+
+                            def enviar_comprovante_telegram():
+                                comp = arquivo_comprovante_ref["bytes"]
+                                if not comp:
+                                    ui.notify("Por favor, anexe o arquivo do comprovante.", type="warning")
+                                    return
+
+                                try:
+                                    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+                                    tg_chat = os.environ.get("TELEGRAM_CHAT_ID")
+
+                                    if not tg_token or not tg_chat:
+                                        ui.notify("Erro: Credenciais do Telegram não configuradas no ambiente.", type="negative")
+                                        return
+
+                                    fuso_brasilia = timezone(timedelta(hours=-3))
+                                    data_hora_br = datetime.now(fuso_brasilia).strftime("%d/%m/%Y %H:%M:%S")
+
+                                    texto_notificacao = (
+                                        f"🔥 *NOVO COMPROVANTE RECEBIDO!*\n\n"
+                                        f"📧 *E-mail do Cliente:* {app.storage.user.get('usuario_atual')}\n"
+                                        f"💰 *Pacote Escolhido:* {select_pacote.value}\n"
+                                        f"📅 *Data/Hora:* {data_hora_br}"
+                                    )
+
+                                    url_api_telegram = f"https://api.telegram.org/bot{tg_token}/sendPhoto"
+                                    ficheiro_envio = {
+                                        "photo": (
+                                            arquivo_comprovante_ref["name"],
+                                            comp,
+                                            arquivo_comprovante_ref["type"] or "image/jpeg",
+                                        )
+                                    }
+                                    dados_requisicao = {
+                                        "chat_id": tg_chat,
+                                        "caption": texto_notificacao,
+                                        "parse_mode": "Markdown",
+                                    }
+
+                                    resposta_tg = requests.post(
+                                        url_api_telegram, data=dados_requisicao, files=ficheiro_envio, timeout=15
+                                    )
+
+                                    if resposta_tg.status_code == 200:
+                                        ui.notify("Comprovante enviado com sucesso! Saldo será atualizado após validação.", type="positive")
+                                    else:
+                                        ui.notify(f"Erro na API de comunicação (Código {resposta_tg.status_code}).", type="negative")
+
+                                except Exception as e:
+                                    ui.notify(f"Erro ao disparar arquivo de envio: {e}", type="negative")
+
+                            ui.button(
+                                "Enviar para Restauração de Saldo",
+                                icon="send",
+                                on_click=enviar_comprovante_telegram,
+                            ).props("unelevated color=secondary").classes("w-full rounded-xl font-semibold py-2.5")
+
+                    # COLUNA DIREITA: Tabela de Preços & Chave PIX
+                    with ui.column().classes("w-full gap-4"):
+                        with ui.card().classes("w-full p-5 bg-purple-50/60 border border-purple-200 rounded-xl gap-3"):
+                            ui.label("🛒 Tabela de Preços Oficial").classes("text-sm font-bold text-purple-950")
+                                
+                            com_precos = [
+                                ("10 Créditos", "R$ 20,00"),
+                                ("30 Créditos", "R$ 54,00"),
+                                ("50 Créditos", "R$ 85,00"),
+                                ("100 Créditos", "R$ 160,00"),
+                                ("300 Créditos", "R$ 450,00"),
+                            ]
+                            for qtd_c, preco_c in com_precos:
+                                with ui.row().classes("w-full items-center justify-between border-b border-purple-200/60 py-1.5"):
+                                    ui.label(qtd_c).classes("text-sm font-medium text-slate-700")
+                                    ui.badge(preco_c, color="purple-7").classes("text-xs font-bold")
+
+                        with ui.card().classes("w-full p-4 bg-white border border-sky-200 rounded-xl gap-2"):
+                            with ui.row().classes("items-center gap-2"):
+                                ui.icon("vpn_key", size="xs").classes("text-sky-600")
+                                ui.label("Chave PIX (E-mail)").classes("text-xs font-bold text-slate-700 uppercase")
+                            ui.code("bibliokhancontato@gmail.com").classes("w-full text-xs")
+
+        # --- ABA 3: PAINEL DE PRODUTIVIDADE ---
+        with ui.tab_panel(tab_produtividade).classes("p-0 gap-6 flex flex-col"):
+            with ui.card().classes(
+                "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
+            ):
+                usuario_ativo = app.storage.user.get("usuario_atual", "Usuário")
+                uid_atual = app.storage.user.get("user_uid", "")
+
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                    with ui.column().classes("gap-0.5"):
+                        ui.label("Painel de Produtividade").classes("text-xl font-bold text-purple-950")
+                        ui.label(f"Análise de Obras Processadas por {usuario_ativo}").classes(
+                            "text-xs text-slate-500 font-medium"
+                        )
+
+                    def atualizar_dados_produtividade():
+                        df_atualizado = api_obter_produtividade_juridica(uid_atual)
+                        tabela_produtividade.rows = df_atualizado.to_dict("records")
+                        ui.notify("Dados de produtividade atualizados!", type="info")
 
                     ui.button(
-                        "Atualizar meu Saldo",
-                        icon="sync",
-                        on_click=sincronizar_saldo_local,
-                    ).props("unelevated color=primary size=sm").classes("rounded-lg font-semibold")
+                        "Atualizar Dados",
+                        icon="refresh",
+                        on_click=atualizar_dados_produtividade,
+                    ).props("flat dense size=sm color=primary").classes("font-semibold")
 
-                ui.separator().classes("bg-purple-100 my-1")
+                # Carrega dados do Firestore
+                df_prod = api_obter_produtividade_juridica(uid_atual)
 
-                # Bloco de Envio de Comprovante PIX
-                with ui.column().classes("w-full gap-3"):
-                    ui.label("📩 Envio de Comprovante PIX").classes("text-sm font-bold text-purple-950")
-                    ui.label(
-                        "Após realizar o pagamento via PIX, selecione o pacote e anexe o comprovante."
-                    ).classes("text-xs text-slate-500")
+                if isinstance(df_prod, pd.DataFrame) and not df_prod.empty:
+                    # Processamento dos assuntos para contagem
+                    todos_assuntos = []
+                    for linha_assunto in df_prod["assunto"]:
+                        if linha_assunto and str(linha_assunto) != "Não informado":
+                            partes = [a.strip().title() for a in str(linha_assunto).split(",") if a.strip()]
+                            todos_assuntos.extend(partes)
 
-                    email_cliente_input = ui.input(
-                        "E-mail de Cadastro no Sistema",
-                        value=app.storage.user.get("usuario_atual", ""),
-                    ).props("outlined dense readonly color=primary").classes("w-full")
+                    df_contagem = (
+                        pd.DataFrame(todos_assuntos, columns=["Área/Assunto"]).value_counts().reset_index(name="Quantidade")
+                        if todos_assuntos
+                        else pd.DataFrame(columns=["Área/Assunto", "Quantidade"])
+                    )
 
-                    select_pacote = ui.select(
-                        [
-                            "10 Créditos (R$ 20,00)",
-                            "30 Créditos (R$ 54,00)",
-                            "50 Créditos (R$ 85,00)",
-                            "100 Créditos (R$ 160,00)",
-                            "300 Créditos (R$ 450,00)",
-                        ],
-                        value="10 Créditos (R$ 20,00)",
-                        label="Qual pacote de créditos você comprou?",
-                    ).props("outlined dense color=primary").classes("w-full")
+                    # Cartões de Resumo (Métricas)
+                    with ui.grid(columns="1fr").classes("w-full sm:grid-cols-2 gap-4"):
+                        with ui.card().classes(
+                            "p-4 bg-[#F8F7FF] border border-purple-200 rounded-xl items-center text-center gap-1"
+                        ):
+                            ui.label("Total de Processos/Livros").classes("text-xs font-bold text-purple-900 uppercase")
+                            ui.label(f"{len(df_prod)}").classes("text-2xl font-extrabold text-purple-700")
 
-                    # Armazenamento temporário do arquivo enviado
-                    arquivo_comprovante_ref = {"bytes": None, "name": "", "type": ""}
+                        with ui.card().classes(
+                            "p-4 bg-sky-50 border border-sky-200 rounded-xl items-center text-center gap-1"
+                        ):
+                            ui.label("Total de Assuntos Mapeados").classes("text-xs font-bold text-sky-900 uppercase")
+                            ui.label(f"{len(df_contagem)}").classes("text-2xl font-extrabold text-sky-700")
 
-                    ui.upload(
-                        label="Anexe a imagem ou PDF do comprovante",
-                        auto_upload=False,
-                        on_upload=lambda e: (
-                            arquivo_comprovante_ref.update({
-                                "bytes": e.content.read(),
-                                "name": e.name,
-                                "type": e.type,
-                            }),
-                            ui.notify(f"Arquivo '{e.name}' anexado com sucesso!", type="positive"),
-                        ),
-                    ).props("accept=.jpg,.png,.jpeg,.pdf color=primary flat").classes("w-full border border-dashed border-purple-300 rounded-xl p-2")
+                    ui.separator().classes("bg-purple-100 my-1")
 
-                    def enviar_comprovante_telegram():
-                        comp = arquivo_comprovante_ref["bytes"]
-                        if not comp:
-                            ui.notify("Por favor, anexe o arquivo do comprovante.", type="warning")
-                            return
+                    # Preparação do DataFrame de Exibição
+                    df_exibicao = df_prod.copy()
+                    df_exibicao = df_exibicao.rename(columns={
+                        "data": "Data/Hora",
+                        "titulo": "Título da Obra",
+                        "assunto": "Assuntos Indexados",
+                    })
 
+                    if "Data/Hora" in df_exibicao.columns:
                         try:
-                            tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-                            tg_chat = os.environ.get("TELEGRAM_CHAT_ID")
+                            df_exibicao["Data/Hora"] = pd.to_datetime(
+                                df_exibicao["Data/Hora"], format="%d/%m/%Y %H:%M:%S"
+                            ).dt.strftime("%d/%m/%Y %H:%M")
+                        except Exception:
+                            pass
 
-                            if not tg_token or not tg_chat:
-                                ui.notify("Erro: Credenciais do Telegram não configuradas no ambiente.", type="negative")
-                                return
+                    colunas_relatorio = ["Data/Hora", "Título da Obra", "Assuntos Indexados"]
+                    df_final = df_exibicao[colunas_relatorio]
 
-                            fuso_brasilia = timezone(timedelta(hours=-3))
-                            data_hora_br = datetime.now(fuso_brasilia).strftime("%d/%m/%Y %H:%M:%S")
-
-                            texto_notificacao = (
-                                f"🔥 *NOVO COMPROVANTE RECEBIDO!*\n\n"
-                                f"📧 *E-mail do Cliente:* {app.storage.user.get('usuario_atual')}\n"
-                                f"💰 *Pacote Escolhido:* {select_pacote.value}\n"
-                                f"📅 *Data/Hora:* {data_hora_br}"
-                            )
-
-                            url_api_telegram = f"https://api.telegram.org/bot{tg_token}/sendPhoto"
-                            ficheiro_envio = {
-                                "photo": (
-                                    arquivo_comprovante_ref["name"],
-                                    comp,
-                                    arquivo_comprovante_ref["type"] or "image/jpeg",
-                                )
-                            }
-                            dados_requisicao = {
-                                "chat_id": tg_chat,
-                                "caption": texto_notificacao,
-                                "parse_mode": "Markdown",
-                            }
-
-                            resposta_tg = requests.post(
-                                url_api_telegram, data=dados_requisicao, files=ficheiro_envio, timeout=15
-                            )
-
-                            if resposta_tg.status_code == 200:
-                                ui.notify("Comprovante enviado com sucesso! Saldo será atualizado após validação.", type="positive")
-                            else:
-                                ui.notify(f"Erro na API de comunicação (Código {resposta_tg.status_code}).", type="negative")
-
-                        except Exception as e:
-                            ui.notify(f"Erro ao disparar arquivo de envio: {e}", type="negative")
+                    # Botão de Download do Relatório CSV
+                    prefixo_email = usuario_ativo.split("@")[0] if "@" in usuario_ativo else "usuario"
+                    csv_dados = df_final.to_csv(index=False, sep=";").encode("utf-8-sig")
 
                     ui.button(
-                        "Enviar para Restauração de Saldo",
-                        icon="send",
-                        on_click=enviar_comprovante_telegram,
+                        "Baixar Relatório em CSV (Excel)",
+                        icon="download",
+                        on_click=lambda: ui.download(
+                            csv_dados,
+                            filename=f"produtividade_juridica_{prefixo_email}.csv",
+                        ),
                     ).props("unelevated color=secondary").classes("w-full rounded-xl font-semibold py-2.5")
 
-            # COLUNA DIREITA: Tabela de Preços & Chave PIX
-            with ui.column().classes("w-full gap-4"):
-                with ui.card().classes("w-full p-5 bg-purple-50/60 border border-purple-200 rounded-xl gap-3"):
-                    ui.label("🛒 Tabela de Preços Oficial").classes("text-sm font-bold text-purple-950")
-
-                    com_precos = [
-                        ("10 Créditos", "R$ 20,00"),
-                        ("30 Créditos", "R$ 54,00"),
-                        ("50 Créditos", "R$ 85,00"),
-                        ("100 Créditos", "R$ 160,00"),
-                        ("300 Créditos", "R$ 450,00"),
+                    # Tabela Quasar formatada
+                    colunas_tabela = [
+                        {"name": "Data/Hora", "label": "Data / Hora", "field": "Data/Hora", "sortable": True, "align": "left"},
+                        {"name": "Título da Obra", "label": "Título da Obra", "field": "Título da Obra", "sortable": True, "align": "left"},
+                        {"name": "Assuntos Indexados", "label": "Assuntos Indexados", "field": "Assuntos Indexados", "sortable": True, "align": "left"},
                     ]
-                    for qtd_c, preco_c in com_precos:
-                        with ui.row().classes("w-full items-center justify-between border-b border-purple-200/60 py-1.5"):
-                            ui.label(qtd_c).classes("text-sm font-medium text-slate-700")
-                            ui.badge(preco_c, color="purple-7").classes("text-xs font-bold")
 
-                with ui.card().classes("w-full p-4 bg-white border border-sky-200 rounded-xl gap-2"):
-                    with ui.row().classes("items-center gap-2"):
-                        ui.icon("vpn_key", size="xs").classes("text-sky-600")
-                        ui.label("Chave PIX (E-mail)").classes("text-xs font-bold text-slate-700 uppercase")
-                    ui.code("bibliokhancontato@gmail.com").classes("w-full text-xs")
+                    tabela_produtividade = ui.table(
+                        columns=colunas_tabela,
+                        rows=df_final.to_dict("records"),
+                        row_key="Título da Obra",
+                    ).props("flat bordered separator=horizontal").classes("w-full")
 
-# ==========# =============================================================
-# ABA 3: PAINEL DE PRODUTIVIDADE (CONVERTIDO PARA NICEGUI)
-# =============================================================
-with ui.tab_panel(tab_produtividade).classes("p-0 gap-6 flex flex-col"):
-    with ui.card().classes(
-        "w-full p-6 bg-white rounded-2xl border border-purple-100 shadow-xs bibliokhan-card-accent gap-6"
-    ):
-        usuario_ativo = app.storage.user.get("usuario_atual", "Usuário")
-        uid_atual = app.storage.user.get("user_uid", "")
-
-        with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
-            with ui.column().classes("gap-0.5"):
-                ui.label("Painel de Produtividade").classes("text-xl font-bold text-purple-950")
-                ui.label(f"Análise de Obras Processadas por {usuario_ativo}").classes(
-                    "text-xs text-slate-500 font-medium"
-                )
-
-            def atualizar_dados_produtividade():
-                df_atualizado = api_obter_produtividade_juridica(uid_atual)
-                tabela_produtividade.rows = df_atualizado.to_dict("records")
-                ui.notify("Dados de produtividade atualizados!", type="info")
-
-            ui.button(
-                "Atualizar Dados",
-                icon="refresh",
-                on_click=atualizar_dados_produtividade,
-            ).props("flat dense size=sm color=primary").classes("font-semibold")
-
-        # Carrega dados do Firestore
-        df_prod = api_obter_produtividade_juridica(uid_atual)
-
-        if isinstance(df_prod, pd.DataFrame) and not df_prod.empty:
-            # Processamento dos assuntos para contagem
-            todos_assuntos = []
-            for linha_assunto in df_prod["assunto"]:
-                if linha_assunto and str(linha_assunto) != "Não informado":
-                    partes = [a.strip().title() for a in str(linha_assunto).split(",") if a.strip()]
-                    todos_assuntos.extend(partes)
-
-            df_contagem = (
-                pd.DataFrame(todos_assuntos, columns=["Área/Assunto"]).value_counts().reset_index(name="Quantidade")
-                if todos_assuntos
-                else pd.DataFrame(columns=["Área/Assunto", "Quantidade"])
-            )
-
-            # Cartões de Resumo (Métricas)
-            with ui.grid(columns="1fr").classes("w-full sm:grid-cols-2 gap-4"):
-                with ui.card().classes(
-                    "p-4 bg-[#F8F7FF] border border-purple-200 rounded-xl items-center text-center gap-1"
-                ):
-                    ui.label("Total de Processos/Livros").classes("text-xs font-bold text-purple-900 uppercase")
-                    ui.label(f"{len(df_prod)}").classes("text-2xl font-extrabold text-purple-700")
-
-                with ui.card().classes(
-                    "p-4 bg-sky-50 border border-sky-200 rounded-xl items-center text-center gap-1"
-                ):
-                    ui.label("Total de Assuntos Mapeados").classes("text-xs font-bold text-sky-900 uppercase")
-                    ui.label(f"{len(df_contagem)}").classes("text-2xl font-extrabold text-sky-700")
-
-            ui.separator().classes("bg-purple-100 my-1")
-
-            # Preparação do DataFrame de Exibição
-            df_exibicao = df_prod.copy()
-            df_exibicao = df_exibicao.rename(columns={
-                "data": "Data/Hora",
-                "titulo": "Título da Obra",
-                "assunto": "Assuntos Indexados",
-            })
-
-            if "Data/Hora" in df_exibicao.columns:
-                try:
-                    df_exibicao["Data/Hora"] = pd.to_datetime(
-                        df_exibicao["Data/Hora"], format="%d/%m/%Y %H:%M:%S"
-                    ).dt.strftime("%d/%m/%Y %H:%M")
-                except Exception:
-                    pass
-
-            colunas_relatorio = ["Data/Hora", "Título da Obra", "Assuntos Indexados"]
-            df_final = df_exibicao[colunas_relatorio]
-
-            # Botão de Download do Relatório CSV
-            prefixo_email = usuario_ativo.split("@")[0] if "@" in usuario_ativo else "usuario"
-            csv_dados = df_final.to_csv(index=False, sep=";").encode("utf-8-sig")
-
-            ui.button(
-                "Baixar Relatório em CSV (Excel)",
-                icon="download",
-                on_click=lambda: ui.download(
-                    csv_dados,
-                    filename=f"produtividade_juridica_{prefixo_email}.csv",
-                ),
-            ).props("unelevated color=secondary").classes("w-full rounded-xl font-semibold py-2.5")
-
-            # Tabela Quasar formatada
-            colunas_tabela = [
-                {"name": "Data/Hora", "label": "Data / Hora", "field": "Data/Hora", "sortable": True, "align": "left"},
-                {"name": "Título da Obra", "label": "Título da Obra", "field": "Título da Obra", "sortable": True, "align": "left"},
-                {"name": "Assuntos Indexados", "label": "Assuntos Indexados", "field": "Assuntos Indexados", "sortable": True, "align": "left"},
-            ]
-
-            tabela_produtividade = ui.table(
-                columns=colunas_tabela,
-                rows=df_final.to_dict("records"),
-                row_key="Título da Obra",
-            ).props("flat bordered separator=horizontal").classes("w-full")
-
-        else:
-            with ui.row().classes("w-full items-center gap-2 p-4 bg-purple-50 rounded-xl text-purple-900"):
-                ui.icon("info", size="sm").classes("text-purple-600")
-                ui.label("Você ainda não possui registros de fichas geradas.").classes("text-sm font-medium")
-
+                else:
+                    with ui.row().classes("w-full items-center gap-2 p-4 bg-purple-50 rounded-xl text-purple-900"):
+                        ui.icon("info", size="sm").classes("text-purple-600")
+                        ui.label("Você ainda não possui registros de fichas geradas.").classes("text-sm font-medium")
 # =========================================================================
 # 7. INICIALIZAÇÃO DO SERVIDOR (COMPATÍVEL COM PC LOCAL E RAILWAY)
 # =========================================================================
