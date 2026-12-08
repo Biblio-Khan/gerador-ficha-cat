@@ -338,11 +338,11 @@ def pagina_login():
         ui.navigate.to("/")
         return
 
-    # Injetando estilo CSS personalizado para um degradê mais suave e confortável aos olhos
+    # Injetando estilo CSS personalizado com degradê suave e confortável
     ui.add_head_html("""
         <style>
             .bibliokhan-soft-gradient {
-                background: linear-gradient(135deg, #6B46C1 0%, #3B82F6 100%);
+                background: linear-gradient(135deg, #7C3AED 0%, #3B82F6 100%);
             }
         </style>
     """)
@@ -356,14 +356,14 @@ def pagina_login():
             "Como medida de segurança, a alteração de credenciais é validada diretamente pela administração. "
             "Para redefinir sua senha, entre em contato com o suporte técnico:"
         ).classes("text-sm text-slate-600 leading-relaxed")
-        ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-sky-600 mt-2")
+        ui.label("bibliokhancontato@gmail.com").classes("text-sm font-bold text-purple-600 mt-2")
         with ui.row().classes("w-full justify-end mt-4"):
-            ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
+            ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=purple-700")
 
     # Container principal Split-Screen
     with ui.row().classes("w-full min-h-screen m-0 p-0 flex flex-wrap lg:flex-nowrap"):
 
-        # COLUNA ESQUERDA: Painel Institucional Suave (Foco em BiblioKhan)
+        # COLUNA ESQUERDA: Painel Institucional Suave (BiblioKhan)
         with ui.column().classes(
             "w-full lg:w-5/12 bibliokhan-soft-gradient text-white p-12 justify-between min-h-[400px] lg:min-h-screen shadow-xl"
         ):
@@ -381,16 +381,16 @@ def pagina_login():
                 # Texto narrativo institucional sobre a BiblioKhan
                 ui.label(
                     "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
-                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão VCB Senado "
+                    "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão AACR2 "
                     "e as normas ABNT NBR 6023 — à agilidade que você precisa no dia a dia, reduzindo o tempo "
                     "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
                 ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
                 # Badges tecnológicos
                 with ui.row().classes("gap-2 mt-2 flex-wrap"):
-                    ui.badge("Padrão VCB Senado", color="sky-6").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("Normas ABNT NBR 6023", color="purple-5").classes("px-3 py-1 text-xs font-semibold")
-                    ui.badge("Fichas Automatizadas", color="indigo-5").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Padrão AACR2", color="purple-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Normas ABNT NBR 6023", color="indigo-6").classes("px-3 py-1 text-xs font-semibold")
+                    ui.badge("Fichas Automatizadas", color="purple-7").classes("px-3 py-1 text-xs font-semibold")
 
             # Rodapé institucional com autoria
             with ui.column().classes("gap-1 text-xs text-purple-100 mt-8 lg:mt-0"):
@@ -421,10 +421,10 @@ def pagina_login():
 
                     # --- PAINEL 1: ENTRAR ---
                     with ui.tab_panel(aba_entrar).classes("p-0 gap-4 flex flex-col"):
-                        email_login = ui.input("E-mail de Usuário").props("outlined dense color=primary").classes("w-full")
+                        email_login = ui.input("E-mail de Usuário").props("outlined dense color=purple").classes("w-full")
                         senha_login = ui.input(
                             "Senha de Acesso", password=True, password_toggle_button=True
-                        ).props("outlined dense color=primary").classes("w-full")
+                        ).props("outlined dense color=purple").classes("w-full")
 
                         def acao_entrar():
                             if not email_login.value or not senha_login.value:
@@ -436,21 +436,22 @@ def pagina_login():
 
                         senha_login.on("keydown.enter", acao_entrar)
 
+                        # Botão principal em tom de roxo sólido (#7C3AED)
                         ui.button("Entrar no Sistema", icon="arrow_forward", on_click=acao_entrar).props(
-                            "unelevated color=primary"
+                            "unelevated color=purple-700"
                         ).classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
 
                         ui.button(
                             "Esqueceu sua senha ou quer trocar a senha provisória?",
                             on_click=dialog_senha.open
-                        ).props("flat dense no-caps size=sm color=secondary").classes("w-full mt-1")
+                        ).props("flat dense no-caps size=sm color=purple-800").classes("w-full mt-1")
 
                     # --- PAINEL 2: CRIAR CONTA ---
                     with ui.tab_panel(aba_cadastrar).classes("p-0 gap-4 flex flex-col"):
-                        novo_email = ui.input("Novo E-mail").props("outlined dense color=primary").classes("w-full")
+                        novo_email = ui.input("Novo E-mail").props("outlined dense color=purple").classes("w-full")
                         nova_senha = ui.input(
                             "Escolha uma senha", password=True, password_toggle_button=True
-                        ).props("outlined dense color=primary").classes("w-full")
+                        ).props("outlined dense color=purple").classes("w-full")
 
                         def acao_cadastrar():
                             db = inicializar_firebase()
@@ -483,9 +484,10 @@ def pagina_login():
 
                         nova_senha.on("keydown.enter", acao_cadastrar)
 
+                        # Botão de cadastro também em roxo harmônico
                         ui.button(
                             "Criar Conta (4 Créditos Grátis)", icon="check_circle", on_click=acao_cadastrar
-                        ).props("unelevated color=secondary").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
+                        ).props("unelevated color=purple-600").classes("w-full py-2.5 font-semibold rounded-xl shadow-md")
 
                         ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
                             "text-[11px] text-slate-400 text-center mt-1"
@@ -512,8 +514,6 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
         with ui.column().classes("w-full gap-2"):
             if os.path.exists("logo_bibliokhan.png"):
                 ui.image("/static/logo_bibliokhan.png").classes("w-32 mx-auto mb-1 rounded-xl")
-
-            ui.label("BiblioKhan").classes("text-xl font-extrabold text-purple-950")
             
             ui.separator().classes("bg-purple-100 my-2")
 
