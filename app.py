@@ -351,12 +351,12 @@ def pagina_login():
         with ui.row().classes("w-full justify-end mt-4"):
             ui.button("Entendi", on_click=dialog_senha.close).props("unelevated color=primary")
 
-    # Container principal Split-Screen (Roxo/Azul Tech à esquerda + Branco/Lilás à direita)
-    with ui.row().classes("w-full min-h-screen m-0 p-0 gap-0"):
+    # Container principal Split-Screen com altura fixa de tela e largura total
+    with ui.row().classes("w-screen h-screen m-0 p-0 no-wrap"):
 
         # COLUNA ESQUERDA: Painel Institucional BiblioKhan
         with ui.column().classes(
-            "hidden lg:flex lg:w-5/12 bibliokhan-gradient text-white p-12 justify-between min-h-screen shadow-2xl"
+            "hidden lg:flex lg:w-5/12 h-full bibliokhan-gradient text-white p-12 justify-between shadow-2xl"
         ):
             with ui.column().classes("gap-4"):
                 if os.path.exists("logo_bibliokhan.png"):
@@ -384,10 +384,10 @@ def pagina_login():
                 ui.label("Criado por: Bibliotecária Sabrina Lobeu").classes("text-white font-medium")
                 ui.label("Suporte Técnico: bibliokhancontato@gmail.com").classes("text-purple-200")
 
-        # COLUNA DIREITA: Card de Login / Cadastro
-        with ui.column().classes("w-full lg:w-7/12 items-center justify-center p-6 min-h-screen bg-[#F8F7FF]"):
+        # COLUNA DIREITA: Card de Login / Cadastro (Com scroll interno caso a tela seja menor)
+        with ui.column().classes("w-full lg:w-7/12 h-full items-center justify-center p-6 bg-[#F8F7FF] overflow-y-auto"):
             with ui.card().classes(
-                "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100 bibliokhan-card-accent"
+                "w-full max-w-md p-8 shadow-xl rounded-2xl bg-white border border-purple-100"
             ):
                 # Logo compacta para telas mobile/tablet
                 if os.path.exists("logo_bibliokhan.png"):
@@ -484,7 +484,6 @@ def pagina_login():
                         ui.label("Ao criar sua conta, você concorda com os termos institucionais do BiblioKhan.").classes(
                             "text-[11px] text-slate-400 text-center mt-1"
                         )
-
 
 # =========================================================================
 # 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
