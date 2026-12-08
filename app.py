@@ -1624,34 +1624,54 @@ def pagina_principal():
 
 from firebase_admin import firestore
 
+
 @ui.page("/admin")
 def pagina_admin():
-    # 1. Validação de Segurança: Apenas o administrador pode acessar
-    usuario_atual = app.storage.user.get("email", "").lower().strip()
+    # Aceita 'email' ou 'usuario_atual' da sessão
+    email_sessao = (
+        app.storage.user.get("email")
+        or app.storage.user.get("usuario_atual")
+        or ""
+    ).lower().strip()
     email_admin_autorizado = "sabslobeu@gmail.com"
 
-    if not app.storage.user.get("logado", False) or usuario_atual != email_admin_autorizado:
+    if not app.storage.user.get("logado", False) or email_sessao != email_admin_autorizado:
         ui.notify("Acesso negado. Esta página é restrita à administração.", type="negative")
         ui.navigate.to("/login")
         return
 
     # Estilização do painel administrativo
-    with ui.column().classes("w-full max-w-4xl mx-auto p-8 my-10 bg-white shadow-xl rounded-2xl border border-purple-100"):
-
+    with ui.column().classes(
+        "w-full max-w-4xl mx-auto p-8 my-10 bg-white shadow-xl rounded-2xl border border-purple-100"
+    ):
         # Cabeçalho
         with ui.row().classes("items-center gap-3 mb-6"):
             ui.icon("admin_panel_settings", size="md").classes("text-purple-700")
-            ui.label("Painel de Gestão de Créditos - BiblioKhan").classes("text-2xl font-bold text-slate-800")
+            ui.label("Painel de Gestão de Créditos - BiblioKhan").classes(
+                "text-2xl font-bold text-slate-800"
+            )
 
         ui.separator().classes("mb-6")
 
         # Seção de Busca e Atualização
-        ui.label("Gerenciar Saldo de Usuário").classes("text-lg font-semibold text-slate-700 mb-2")
-        ui.label("Digite o e-mail cadastrado do cliente para adicionar créditos ao saldo atual.").classes("text-sm text-slate-500 mb-4")
+        ui.label("Gerenciar Saldo de Usuário").classes(
+            "text-lg font-semibold text-slate-700 mb-2"
+        )
+        ui.label(
+            "Digite o e-mail cadastrado do cliente para adicionar créditos ao saldo atual."
+        ).classes("text-sm text-slate-500 mb-4")
 
         with ui.column().classes("w-full gap-4"):
-            input_email_busca = ui.input("E-mail do Cliente").props("outlined dense color=primary").classes("w-full max-w-md")
-            input_creditos_add = ui.number("Créditos a Adicionar", value=4, min=1, step=1).props("outlined dense color=primary").classes("w-full max-w-md")
+            input_email_busca = (
+                ui.input("E-mail do Cliente")
+                .props("outlined dense color=primary")
+                .classes("w-full max-w-md")
+            )
+            input_creditos_add = (
+                ui.number("Créditos a Adicionar", value=4, min=1, step=1)
+                .props("outlined dense color=primary")
+                .classes("w-full max-w-md")
+            )
 
             status_label = ui.label("").classes("text-sm font-medium")
 
@@ -1666,8 +1686,11 @@ def pagina_admin():
                 try:
                     db = firestore.client()
 
-                    # Busca o documento do usuário pelo campo 'email'
-                    usuarios_ref = db.collection("usuarios").where("email", "==", email_alvo).stream()
+                    usuarios_ref = (
+                        db.collection("usuarios")
+                        .where("email", "==", email_alvo)
+                        .stream()
+                    )
                     usuario_id = None
                     dados_usuario = None
 
@@ -1682,34 +1705,43 @@ def pagina_admin():
                         status_label.classes("text-red-500")
                         return
 
-                    # Calcula o novo saldo somando aos créditos atuais
                     creditos_atuais = dados_usuario.get("creditos", 0)
                     novo_saldo = creditos_atuais + quantidade
 
-                    # Atualiza no Firestore
                     db.collection("usuarios").document(usuario_id).update({
                         "creditos": novo_saldo
                     })
 
-                    ui.notify(f"Sucesso! {quantidade} créditos adicionados para {email_alvo}.", type="positive")
-                    status_label.text = f"Sucesso! Saldo anterior: {creditos_atuais} | Novo saldo: {novo_saldo}"
+                    ui.notify(
+                        f"Sucesso! {quantidade} créditos adicionados para {email_alvo}.",
+                        type="positive",
+                    )
+                    status_label.text = (
+                        f"Sucesso! Saldo anterior: {creditos_atuais} | Novo saldo: {novo_saldo}"
+                    )
                     status_label.classes("text-green-600")
 
-                    # Limpa o campo de busca
                     input_email_busca.value = ""
-
+                    input_creditos_add.value = ""
                 except Exception as e:
                     ui.notify(f"Erro ao processar recarga: {e}", type="negative")
                     status_label.text = f"Erro técnico: {e}"
                     status_label.classes("text-red-500")
 
-            ui.button("Adicionar Créditos", icon="add_card", on_click=executar_recarrega).props(
-                "unelevated color=primary"
-            ).classes("w-full max-w-md py-2.5 font-semibold rounded-xl shadow-md")
+            ui.button(
+                "Adicionar Créditos",
+                icon="add_card",
+                on_click=executar_recarrega,
+            ).props("unelevated color=primary").classes(
+                "w-full max-w-md py-2.5 font-semibold rounded-xl shadow-md"
+            )
 
-        # Link de retorno
         ui.separator().classes("my-6")
-        ui.button("Voltar ao Sistema", icon="arrow_back", on_click=lambda: ui.navigate.to("/")).props("flat color=secondary")
+        ui.button(
+            "Voltar ao Sistema",
+            icon="arrow_back",
+            on_click=lambda: ui.navigate.to("/"),
+        ).props("flat color=secondary")
 
 
 # =========================================================================
