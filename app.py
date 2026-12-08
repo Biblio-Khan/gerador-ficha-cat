@@ -60,29 +60,13 @@ def aplicar_tema_bibliokhan():
         negative="#DC2626",
         warning="#D97706",
     )
-    ui.add_head_html("""
-        <style>
-            body {
-                background-color: #F8F7FF; /* Branco suave com toque lilás */
-            }
-            .bibliokhan-gradient {
-                background: linear-gradient(135deg, #1E1B4B 0%, #5B21B6 55%, #0284C7 100%);
-            }
-            .bibliokhan-card-accent {
-                border-top: 4px solid #6D28D9;
-            }
-            .ficha-monospace textarea, .ficha-monospace pre {
-                font-family: 'Courier New', Courier, monospace !important;
-            }
-            /* Destaque lilás nas abas ativas */
-            .q-tab--active {
-                background-color: rgba(177, 159, 251, 0.22) !important;
-                color: #4C1D95 !important;
-                font-weight: 700 !important;
-                border-radius: 8px 8px 0 0;
-            }
-        </style>
-    """)
+    ui.add_head_html('''
+    <style>
+        .bibliokhan-gradient {
+            background: linear-gradient(135deg, #4A154B 0%, #1E1B4B 100%);
+        }
+    </style>
+''')
 
 
 # =========================================================================
