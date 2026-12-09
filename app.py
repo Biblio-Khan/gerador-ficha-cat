@@ -15,6 +15,7 @@ from google.oauth2 import service_account
 from datetime import datetime, timezone, timedelta
 from nicegui import app, ui
 from functools import lru_cache
+from nicegui import run
 
 # =========================================================================
 # 1. ARQUIVOS ESTÁTICOS & INICIALIZAÇÃO SEGURA DO FIREBASE
@@ -947,7 +948,7 @@ def gerar_marc21_completo(dados: dict) -> str:
 
    
 
-    # =========================================================================
+# =========================================================================
 # 6. ROTA PRINCIPAL: ABAS, PAINEL DE LOTE E COLUNA ESQUERDA DO FORMULÁRIO
 # =========================================================================
 
@@ -1304,13 +1305,22 @@ def pagina_principal():
                                         ui.notify("Digite um termo para pesquisar no Senado.", type="warning")
                                         return
 
-                                    spinner_vcb.set_visibility(True)
-                                    btn_pesquisar_vcb.disable()
-                                    try:
-                                        resultados_vcb = await run.io_bound(buscar_vcb_senado, termo)
-                                    finally:
-                                        spinner_vcb.set_visibility(False)
-                                        btn_pesquisar_vcb.enable()
+                                    async def ao_pesquisar_vcb():
+                                        spinner_vcb.set_visibility(True)
+                                        btn_pesquisar_vcb.disable()
+                                        try:
+                                            resultados_vcb = await run.io_bound(buscar_vcb_senado, termo)
+                                            with container_resultado_vcb:
+                                                if not resultados_vcb:
+                                                    ui.label("Nenhum resultado encontrado.").classes("text-sm text-slate-500")
+                                                else:
+                                                    for item in resultados_vcb:
+                                                        ui.label(str(item)).classes("text-sm text-slate-700")
+                                        finally:
+                                            spinner_vcb.set_visibility(False)
+                                            btn_pesquisar_vcb.enable()
+
+                                    await ao_pesquisar_vcb()
 
                                     with container_resultado_vcb:
                                         if resultados_vcb:
