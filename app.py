@@ -15,7 +15,7 @@ from google.oauth2 import service_account
 from datetime import datetime, timezone, timedelta
 from nicegui import app, ui
 from functools import lru_cache
-from nicegui import run
+from nicegui import app, run, ui
 
 # =========================================================================
 # 1. ARQUIVOS ESTÁTICOS & INICIALIZAÇÃO SEGURA DO FIREBASE
@@ -1297,8 +1297,6 @@ def pagina_principal():
                                 spinner_vcb.set_visibility(False)
 
                                 container_resultado_vcb = ui.column().classes("w-full gap-2")
-
-                                from nicegui import app, run, ui
 
                                 async def pesquisar_vcb_async():
                                     termo = (termo_busca.value or "").strip()
