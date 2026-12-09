@@ -303,6 +303,9 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
             app.storage.user["email"] = email_salvo
             app.storage.user["usuario_atual"] = email_salvo
             app.storage.user["user_uid"] = usuario_encontrado.get('id')
+            app.storage.user["profissao"] = usuario_encontrado.get("profissao", "")
+            app.storage.user["instituicao"] = usuario_encontrado.get("instituicao", "")
+            app.storage.user["foto_perfil"] = usuario_encontrado.get("foto_perfil", "")
             app.storage.user["is_admin"] = eh_admin
 
             # Se a sua função atualizar_saldo_usuario existir, ela roda aqui:
@@ -512,7 +515,93 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
             ui.label("BiblioKhan").classes("text-lg font-extrabold tracking-wide")
         ui.label(titulo_pagina).classes("text-sm text-purple-100 hidden sm:block font-medium")
 
-    # Barra lateral em Branco com detalhes em Roxo e Lilás
+def abrir_modal_perfil():
+    import base64
+
+    email_user = (
+        app.storage.user.get("email")
+        or app.storage.user.get("usuario_atual")
+        or ""
+    ).lower().strip()
+    uid_user = app.storage.user.get("user_uid")
+
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-6 gap-4 rounded-2xl"):
+        with ui.row().classes("items-center gap-2"):
+            ui.icon("badge", size="sm").classes("text-purple-700")
+            ui.label("Personalizar Perfil").classes("text-lg font-bold text-slate-800")
+
+        input_profissao = (
+            ui.input(
+                "Profissão / Cargo",
+                placeholder="Ex.: Bibliotecária, Pesquisador, Professor",
+                value=app.storage.user.get("profissao", ""),
+            )
+            .props("outlined dense")
+            .classes("w-full")
+        )
+
+        input_instituicao = (
+            ui.input(
+                "Instituição / Órgão",
+                placeholder="Ex.: UFMG, Biblioteca Municipal",
+                value=app.storage.user.get("instituicao", ""),
+            )
+            .props("outlined dense")
+            .classes("w-full")
+        )
+
+        nova_foto = {"data_url": app.storage.user.get("foto_perfil", "")}
+
+        def ao_enviar_foto(e):
+            mime = e.type or "image/png"
+            b64 = base64.b64encode(e.content.read()).decode("utf-8")
+            nova_foto["data_url"] = f"data:{mime};base64,{b64}"
+            ui.notify("Imagem selecionada! Clique em Salvar para aplicar.", type="info")
+
+        ui.upload(
+            label="Foto de perfil (PNG, JPG ou WEBP)",
+            auto_upload=True,
+            on_upload=ao_enviar_foto,
+        ).props("accept=image/* flat bordered").classes("w-full")
+
+        def salvar_perfil():
+            prof = (input_profissao.value or "").strip()
+            inst = (input_instituicao.value or "").strip()
+            foto = nova_foto["data_url"]
+
+            app.storage.user["profissao"] = prof
+            app.storage.user["instituicao"] = inst
+            app.storage.user["foto_perfil"] = foto
+
+            if "inicializar_firebase" in globals():
+                try:
+                    db = inicializar_firebase()
+                    payload = {
+                        "profissao": prof,
+                        "instituicao": inst,
+                        "foto_perfil": foto,
+                    }
+                    if uid_user:
+                        db.collection("usuarios").document(uid_user).set(payload, merge=True)
+                    elif email_user:
+                        docs = db.collection("usuarios").where("email", "==", email_user).stream()
+                        for doc in docs:
+                            db.collection("usuarios").document(doc.id).set(payload, merge=True)
+                            break
+                except Exception as exc:
+                    ui.notify(f"Salvo na sessão; aviso ao gravar no banco: {exc}", type="warning")
+
+            ui.notify("Perfil atualizado com sucesso!", type="positive")
+            dialog.close()
+            ui.navigate.reload()
+
+        with ui.row().classes("justify-end gap-2 mt-2"):
+            ui.button("Cancelar", on_click=dialog.close).props("flat")
+            ui.button("Salvar", icon="check", on_click=salvar_perfil).props("unelevated color=primary")
+
+    dialog.open()
+
+    
     # Card de Perfil e Créditos Disponíveis
     with ui.card().classes("w-full p-3.5 bg-[#F8F7FF] border border-purple-200 shadow-xs rounded-xl gap-2"):
         fot_perfil = app.storage.user.get("foto_perfil") or ""
