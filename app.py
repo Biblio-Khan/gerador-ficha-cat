@@ -296,17 +296,22 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
             
         # Compara a senha digitada (bytes) com o hash salvo no banco
         if bcrypt.checkpw(senha.encode('utf-8'), senha_hash_banco.encode('utf-8')):
+            email_salvo = (usuario_encontrado.get('email') or email or "").lower().strip()
+            eh_admin = email_salvo == "sabslobeu@gmail.com"
+
             app.storage.user["logado"] = True
-            app.storage.user["usuario_atual"] = usuario_encontrado.get('email')
+            app.storage.user["email"] = email_salvo
+            app.storage.user["usuario_atual"] = email_salvo
             app.storage.user["user_uid"] = usuario_encontrado.get('id')
-            
+            app.storage.user["is_admin"] = eh_admin
+
             # Se a sua função atualizar_saldo_usuario existir, ela roda aqui:
             if 'atualizar_saldo_usuario' in globals():
                 try:
                     atualizar_saldo_usuario(usuario_encontrado.get('id'))
                 except Exception:
                     pass
-                    
+
             ui.notify("Bem-vindo ao BiblioKhan!", type="positive")
             return True
         else:
@@ -422,8 +427,18 @@ def pagina_login():
                                 ui.notify("Por favor, preencha o e-mail e a senha.", type="warning")
                                 return
                             if verificar_login_firebase(email_login.value, senha_login.value):
+                                email_logado = (
+                                    app.storage.user.get("email")
+                                    or app.storage.user.get("usuario_atual")
+                                    or ""
+                                ).lower().strip()
+
                                 ui.notify("Bem-vindo ao BiblioKhan!", type="positive")
-                                ui.navigate.to("/")
+
+                                if email_logado == "sabslobeu@gmail.com":
+                                    ui.navigate.to("/admin")
+                                else:
+                                    ui.navigate.to("/")
 
                         senha_login.on("keydown.enter", acao_entrar)
 
