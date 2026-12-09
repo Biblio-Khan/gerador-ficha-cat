@@ -1298,6 +1298,8 @@ def pagina_principal():
 
                                 container_resultado_vcb = ui.column().classes("w-full gap-2")
 
+                                from nicegui import app, run, ui
+
                                 async def pesquisar_vcb_async():
                                     termo = (termo_busca.value or "").strip()
                                     container_resultado_vcb.clear()
@@ -1305,22 +1307,13 @@ def pagina_principal():
                                         ui.notify("Digite um termo para pesquisar no Senado.", type="warning")
                                         return
 
-                                    async def ao_pesquisar_vcb():
-                                        spinner_vcb.set_visibility(True)
-                                        btn_pesquisar_vcb.disable()
-                                        try:
-                                            resultados_vcb = await run.io_bound(buscar_vcb_senado, termo)
-                                            with container_resultado_vcb:
-                                                if not resultados_vcb:
-                                                    ui.label("Nenhum resultado encontrado.").classes("text-sm text-slate-500")
-                                                else:
-                                                    for item in resultados_vcb:
-                                                        ui.label(str(item)).classes("text-sm text-slate-700")
-                                        finally:
-                                            spinner_vcb.set_visibility(False)
-                                            btn_pesquisar_vcb.enable()
-
-                                    await ao_pesquisar_vcb()
+                                    spinner_vcb.set_visibility(True)
+                                    btn_pesquisar_vcb.disable()
+                                    try:
+                                        resultados_vcb = await run.io_bound(buscar_vcb_senado, termo)
+                                    finally:
+                                        spinner_vcb.set_visibility(False)
+                                        btn_pesquisar_vcb.enable()
 
                                     with container_resultado_vcb:
                                         if resultados_vcb:
@@ -1337,8 +1330,9 @@ def pagina_principal():
 
                                             def vincular_vcb():
                                                 escolha = termo_selecionado.value
-                                                if escolha and escolha not in app.storage.user["assuntos_selecionados"]:
-                                                    app.storage.user["assuntos_selecionados"].append(escolha)
+                                                assuntos = app.storage.user.setdefault("assuntos_selecionados", [])
+                                                if escolha and escolha not in assuntos:
+                                                    assuntos.append(escolha)
                                                     renderizar_assuntos_vinculados.refresh()
                                                     ui.notify(f"Assunto '{escolha}' vinculado!", type="positive")
                                                 else:
@@ -1356,7 +1350,9 @@ def pagina_principal():
                                                 "Nenhum termo correspondente retornado pela API do Senado."
                                             ).classes("text-xs font-medium text-amber-700")
 
+
                                 termo_busca.on("keydown.enter", pesquisar_vcb_async)
+                                btn_pesquisar_vcb.on_click(pesquisar_vcb_async)
 
                             # --- SUBSEÇÃO B: ADICIONAR ASSUNTO MANUALMENTE ---
                             with ui.column().classes("w-full gap-2"):
