@@ -505,16 +505,6 @@ def pagina_login():
 # 5. LAYOUT DA ÁREA LOGADA (BARRA LATERAL BRANCA/LILÁS + CABEÇALHO TECH)
 # =========================================================================
 
-def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
-    aplicar_tema_bibliokhan()
-
-    # Cabeçalho superior em degradê Roxo -> Azul Tech
-    with ui.header().classes("bibliokhan-gradient text-white items-center justify-between px-6 py-3 shadow-md"):
-        with ui.row().classes("items-center gap-3"):
-            ui.button(icon="menu", on_click=lambda: sidebar.toggle()).props("flat round color=white")
-            ui.label("BiblioKhan").classes("text-lg font-extrabold tracking-wide")
-        ui.label(titulo_pagina).classes("text-sm text-purple-100 hidden sm:block font-medium")
-
 def abrir_modal_perfil():
     import base64
 
@@ -601,57 +591,98 @@ def abrir_modal_perfil():
 
     dialog.open()
 
-    
-    # Card de Perfil e Créditos Disponíveis
-    with ui.card().classes("w-full p-3.5 bg-[#F8F7FF] border border-purple-200 shadow-xs rounded-xl gap-2"):
-        fot_perfil = app.storage.user.get("foto_perfil") or ""
-        profissao_user = app.storage.user.get("profissao") or ""
-        instituicao_user = app.storage.user.get("instituicao") or ""
 
-        with ui.row().classes("w-full items-center justify-between gap-2"):
-            with ui.row().classes("items-center gap-2.5 min-w-0 flex-1"):
-                if foto_perfil:
-                    ui.image(foto_perfil).classes(
-                        "w-11 h-11 rounded-full object-cover border border-purple-300 shrink-0"
-                    )
-                else:
-                    inicial = (usuario_email[0].upper() if usuario_email else "U")
-                    ui.avatar(
-                        inicial,
-                        color="purple-700",
-                        text_color="white",
-                        size="md",
-                    ).classes("shrink-0")
+def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
+    aplicar_tema_bibliokhan()
 
-                with ui.column().classes("gap-0.5 min-w-0 flex-1"):
-                    ui.label("Perfil Ativo").classes(
-                        "text-[10px] font-bold uppercase tracking-wider text-purple-900"
-                    )
-                    ui.label(usuario_email or "Visitante").classes(
+    usuario_email = ""
+    saldo = 0
+
+    if app.storage.user.get("logado"):
+        uid = app.storage.user.get("user_uid")
+        saldo = atualizar_saldo_usuario(uid)
+        usuario_email = (
+            app.storage.user.get("email")
+            or app.storage.user.get("usuario_atual")
+            or ""
+        )
+
+    # Cabeçalho superior em degradê Roxo -> Azul Tech
+    with ui.header().classes("bibliokhan-gradient text-white items-center justify-between px-6 py-3 shadow-md"):
+        with ui.row().classes("items-center gap-3"):
+            ui.button(icon="menu", on_click=lambda: sidebar.toggle()).props("flat round color=white")
+            ui.label("BiblioKhan").classes("text-lg font-extrabold tracking-wide")
+        ui.label(titulo_pagina).classes("text-sm text-purple-100 hidden sm:block font-medium")
+
+    # Barra lateral em Branco com detalhes em Roxo e Lilás
+    with ui.left_drawer(value=True).classes(
+        "bg-white border-r border-purple-200 p-5 flex flex-col justify-between shadow-sm"
+    ) as sidebar:
+
+        with ui.column().classes("w-full gap-2"):
+            if os.path.exists("logo_bibliokhan.png"):
+                ui.image("/static/logo_bibliokhan.png").classes("w-32 mx-auto mb-1 rounded-xl")
+
+            ui.separator().classes("bg-purple-100 my-2")
+
+            if not app.storage.user.get("logado"):
+                ui.label("Faça login para acessar os recursos.").classes("text-xs text-gray-500")
+                ui.button(
+                    "Entrar",
+                    on_click=lambda: ui.navigate.to("/login"),
+                    icon="login",
+                ).props("unelevated color=primary").classes("w-full mt-2")
+
+            # Card de Perfil e Créditos Disponíveis
+            with ui.card().classes("w-full p-3.5 bg-[#F8F7FF] border border-purple-200 shadow-xs rounded-xl gap-2"):
+                foto_perfil = app.storage.user.get("foto_perfil") or ""
+                profissao_user = app.storage.user.get("profissao") or ""
+                instituicao_user = app.storage.user.get("instituicao") or ""
+
+                with ui.row().classes("w-full items-center justify-between gap-2"):
+                    with ui.row().classes("items-center gap-2.5 min-w-0 flex-1"):
+                        if foto_perfil:
+                            ui.image(foto_perfil).classes(
+                                "w-11 h-11 rounded-full object-cover border border-purple-300 shrink-0"
+                            )
+                        else:
+                            inicial = (usuario_email[0].upper() if usuario_email else "U")
+                            ui.avatar(
+                                inicial,
+                                color="purple-700",
+                                text_color="white",
+                                size="md",
+                            ).classes("shrink-0")
+
+                        with ui.column().classes("gap-0.5 min-w-0 flex-1"):
+                            ui.label("Perfil Ativo").classes(
+                                "text-[10px] font-bold uppercase tracking-wider text-purple-900"
+                            )
+                            ui.label(usuario_email or "Visitante").classes(
                                 "text-xs font-semibold text-slate-800 truncate w-full"
-                    )
-                    if profissao_user:
-                        ui.label(profissao_user).classes(
-                            "text-[11px] text-purple-800 font-medium truncate w-full"
-                        )
-                    if instituicao_user:
-                        ui.label(instituicao_user).classes(
-                            "text-[11px] text-slate-500 truncate w-full"
-                        )
+                            )
+                            if profissao_user:
+                                ui.label(profissao_user).classes(
+                                    "text-[11px] text-purple-800 font-medium truncate w-full"
+                                )
+                            if instituicao_user:
+                                ui.label(instituicao_user).classes(
+                                    "text-[11px] text-slate-500 truncate w-full"
+                                )
 
-            # Menu dos 3 pontinhos ao lado do perfil
-            with ui.button(icon="more_vert").props("flat round dense color=primary").classes("shrink-0"):
-                with ui.menu():
-                    ui.menu_item(
-                        "Editar foto e perfil",
-                        on_click=abrir_modal_perfil,
-                    )
+                    # Menu dos 3 pontinhos ao lado do perfil
+                    with ui.button(icon="more_vert").props("flat round dense color=primary").classes("shrink-0"):
+                        with ui.menu():
+                            ui.menu_item(
+                                "Editar foto e perfil",
+                                on_click=abrir_modal_perfil,
+                            )
 
-        with ui.row().classes(
-            "w-full items-center justify-between bg-[#B19FFB]/30 border border-[#B19FFB] px-3 py-2 rounded-lg mt-1"
-        ):
-            ui.label("💳 Créditos").classes("text-xs font-bold text-purple-950")
-            label_saldo = ui.label(f"{saldo}").classes("text-lg font-extrabold text-purple-800")
+                with ui.row().classes(
+                    "w-full items-center justify-between bg-[#B19FFB]/30 border border-[#B19FFB] px-3 py-2 rounded-lg mt-1"
+                ):
+                    ui.label("💳 Créditos").classes("text-xs font-bold text-purple-950")
+                    label_saldo = ui.label(f"{saldo}").classes("text-lg font-extrabold text-purple-800")
 
             # Espaço reservado para os controles/menus das próximas partes
             container_menu_sidebar = ui.column().classes("w-full gap-2 mt-2")
