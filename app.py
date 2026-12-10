@@ -1665,6 +1665,8 @@ def pagina_principal():
                                 atualizar_previa_ficha()
 
                             async def concluir_ficha_async():
+                                client = ui.context.client
+
                                 if app.storage.user.get("creditos_ativos", 0) <= 0:
                                     ui.notify("Você não possui créditos suficientes.", type="warning")
                                     return
@@ -1743,30 +1745,38 @@ def pagina_principal():
                                             },
                                         }
 
-                                        app.storage.user["lote_fichas"].append(ficha_completa)
-                                        app.storage.user["creditos_ativos"] = novo_saldo
-                                        app.storage.user["form_id"] += 1
+                                        with client:
+                                            lote = app.storage.user.setdefault("lote_fichas", [])
+                                            lote.append(ficha_completa)
+                                            app.storage.user["creditos_ativos"] = novo_saldo
+                                            app.storage.user["form_id"] = app.storage.user.get("form_id", 0) + 1
 
-                                        label_saldo.set_text(str(novo_saldo))
-                                        renderizar_painel_lote.refresh()
-                                        limpar_formulario_para_proxima()
+                                            label_saldo.set_text(str(novo_saldo))
+                                            renderizar_painel_lote.refresh()
+                                            limpar_formulario_para_proxima()
 
-                                        if novo_saldo <= 0:
-                                            btn_concluir_ficha.disable()
+                                            if novo_saldo <= 0:
+                                                btn_concluir_ficha.disable()
 
-                                        ui.notify(
-                                            f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
-                                            type="positive",
-                                        )
+                                            ui.notify(
+                                                f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
+                                                type="positive",
+                                            )
                                     else:
-                                        ui.notify("Erro ao descontar crédito no banco de dados.", type="negative")
+                                        with client:
+                                            ui.notify("Erro ao descontar crédito no banco de dados.", type="negative")
 
                                 except Exception as e:
-                                    ui.notify(f"Erro ao processar requisição: {e}", type="negative")
+                                    import traceback
+                                    print(traceback.format_exc())
+                                    with client:
+                                        ui.notify(f"Erro ao processar requisição: {e}", type="negative")
                                 finally:
-                                    spinner_salvar.set_visibility(False)
-                                    if app.storage.user.get("creditos_ativos", 0) > 0:
-                                        btn_concluir_ficha.enable()
+                                    with client:
+                                        spinner_salvar.set_visibility(False)
+                                        if app.storage.user.get("creditos_ativos", 0) > 0:
+                                            btn_concluir_ficha.enable()
+
 
                             btn_concluir_ficha = ui.button(
                                 "CONCLUIR FICHA E ENVIAR AO LOTE",
