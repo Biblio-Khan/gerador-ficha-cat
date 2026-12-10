@@ -19,6 +19,8 @@ from datetime import datetime, timezone, timedelta
 from nicegui import app, ui
 from functools import lru_cache
 from nicegui import app, run, ui
+import sys
+import traceback 
 
 # =========================================================================
 # 1. ARQUIVOS ESTÁTICOS & INICIALIZAÇÃO SEGURA DO FIREBASE
@@ -105,31 +107,28 @@ def atualizar_saldo_usuario(uid: str) -> int:
 
 def descontar_credito_usuario(uid: str):
     if not uid:
-        ui.notify("Erro: UID do usuário não foi localizado no sistema.", type="negative")
         return None
-    db = inicializar_firebase() # <--- Inicializa o banco aqui
+    db = inicializar_firebase()
     try:
         doc_ref = db.collection("usuarios").document(uid)
         doc = doc_ref.get()
 
         if not doc.exists:
-            ui.notify("Usuário não encontrado no banco de dados.", type="negative")
             return None
 
-        dados = doc.to_dict()
+        dados = doc.to_dict() or {}
         saldo_atual = dados.get("creditos", 0)
 
         if saldo_atual <= 0:
-            ui.notify("Você não possui créditos suficientes.", type="warning")
             return None
 
         novo_saldo = saldo_atual - 1
         doc_ref.update({"creditos": novo_saldo})
-
-        app.storage.user["creditos_ativos"] = novo_saldo
         return novo_saldo
     except Exception as e:
-        ui.notify(f"Erro ao atualizar banco: {e}", type="negative")
+        import sys, traceback
+        sys.stderr.write(traceback.format_exc())
+        sys.stderr.flush()
         return None
 
 
@@ -1671,104 +1670,120 @@ def pagina_principal():
                                 client = ui.context.client
 
                                 if app.storage.user.get("creditos_ativos", 0) <= 0:
-                                    ui.notify("Você não possui créditos suficientes.", type="warning")
+                                    with client:
+                                        ui.notify("Você não possui créditos suficientes.", type="warning")
                                     return
-
-                                d = obter_dados_formulario()
-
-                                if (
-                                    d["tipo_autor"] == "Pessoa Física"
-                                    and not any(a.strip() for a in d["autores_lista"])
-                                    and not d["tem_organizador"]
-                                ):
-                                    ui.notify(
-                                        "Informe ao menos um autor principal ou marque a opção de Organizador.",
-                                        type="negative",
-                                    )
-                                    return
-
-                                if not d["titulo"].strip():
-                                    ui.notify("O Título Principal é obrigatório.", type="negative")
-                                    return
-
-                                txt_ficha, entrada_principal = montar_texto_ficha(d)
-                                preview_ficha.value = txt_ficha
-
-                                with client:
-                                    btn_concluir_ficha.disable()
-                                    spinner_salvar.set_visibility(True)
 
                                 try:
-                                    uid = app.storage.user["user_uid"]
-                                    email_usuario = app.storage.user["usuario_atual"]
+                                    d = obter_dados_formulario()
+
+                                    if (
+                                        d["tipo_autor"] == "Pessoa Física"
+                                        and not any(a.strip() for a in d["autores_lista"])
+                                        and not d["tem_organizador"]
+                                    ):
+                                        with client:
+                                            ui.notify(
+                                                "Informe ao menos um autor principal ou marque a opção de Organizador.",
+                                                type="negative",
+                                            )
+                                        return
+
+                                    if not d["titulo"].strip():
+                                        with client:
+                                            ui.notify("O Título Principal é obrigatório.", type="negative")
+                                        return
+
+                                    txt_ficha, entrada_principal = montar_texto_ficha(d)
+
+                                    with client:
+                                        preview_ficha.value = txt_ficha
+                                        btn_concluir_ficha.disable()
+                                        spinner_salvar.set_visibility(True)
+
+                                    uid = app.storage.user.get("user_uid")
+                                    email_usuario = app.storage.user.get("usuario_atual", "")
+
+                                    if not uid:
+                                        with client:
+                                            ui.notify(
+                                                "Erro: UID do usuário não foi localizado no sistema.",
+                                                type="negative",
+                                            )
+                                        return
+
                                     titulo_livro = d["titulo"].strip() or "Não Informado"
                                     lista_assuntos = d["assuntos"]
 
                                     novo_saldo = await run.io_bound(descontar_credito_usuario, uid)
 
-                                    if novo_saldo is not None:
-                                        await run.io_bound(
-                                            salvar_historico_firestore,
-                                            uid,
-                                            email_usuario,
-                                            titulo_livro,
-                                            lista_assuntos,
-                                        )
-
-                                        ficha_completa = {
-                                            "texto_ficha": txt_ficha,
-                                            "citacao_abnt": gerar_citacao_abnt_nbr6023(
-                                                d["tipo_autor"],
-                                                d["autores_lista"],
-                                                d["entidade_nome"],
-                                                d["titulo"],
-                                                d["tem_organizador"],
-                                                d["organizador_nome"],
-                                                d["abreviatura_org"],
-                                                d["edicao"],
-                                                d["editora"],
-                                                d["cidade"],
-                                                d["ano"],
-                                                d["paginas_input"],
-                                                d["grau_academico"],
-                                                d["instituicao"],
-                                                d["area_concentracao"],
-                                                d["url_acesso"],
-                                            ),
-                                            "dados_marc": {
-                                                "entrada": entrada_principal,
-                                                "titulo": d["titulo"],
-                                                "local_editora": f"{d['cidade'].strip()} : {d['editora'].strip()}",
-                                                "tipo": d["grau_academico"],
-                                                "instituicao": d["instituicao"].strip(),
-                                                "area": d["area_concentracao"].strip(),
-                                                "assuntos": lista_assuntos,
-                                                "ano": d["ano"].strip(),
-                                                "paginas": d["paginas_input"],
-                                                "dimensoes": d["dimensoes_input"],
-                                            },
-                                        }
-
+                                    if novo_saldo is None:
                                         with client:
-                                            lote = app.storage.user.setdefault("lote_fichas", [])
-                                            lote.append(ficha_completa)
-                                            app.storage.user["creditos_ativos"] = novo_saldo
-                                            app.storage.user["form_id"] = app.storage.user.get("form_id", 0) + 1
-
-                                            label_saldo.set_text(str(novo_saldo))
-                                            renderizar_painel_lote.refresh()
-                                            limpar_formulario_para_proxima()
-
-                                            if novo_saldo <= 0:
-                                                btn_concluir_ficha.disable()
-
                                             ui.notify(
-                                                f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
-                                                type="positive",
+                                                "Não foi possível descontar o crédito. Verifique seu saldo ou tente novamente.",
+                                                type="negative",
                                             )
-                                    else:
-                                        with client:
-                                            ui.notify("Erro ao descontar crédito no banco de dados.", type="negative")
+                                        return
+
+                                    await run.io_bound(
+                                        salvar_historico_firestore,
+                                        uid,
+                                        email_usuario,
+                                        titulo_livro,
+                                        lista_assuntos,
+                                    )
+
+                                    ficha_completa = {
+                                        "texto_ficha": txt_ficha,
+                                        "citacao_abnt": gerar_citacao_abnt_nbr6023(
+                                            d["tipo_autor"],
+                                            d["autores_lista"],
+                                            d["entidade_nome"],
+                                            d["titulo"],
+                                            d["tem_organizador"],
+                                            d["organizador_nome"],
+                                            d["abreviatura_org"],
+                                            d["edicao"],
+                                            d["editora"],
+                                            d["cidade"],
+                                            d["ano"],
+                                            d["paginas_input"],
+                                            d["grau_academico"],
+                                            d["instituicao"],
+                                            d["area_concentracao"],
+                                            d["url_acesso"],
+                                        ),
+                                        "dados_marc": {
+                                            "entrada": entrada_principal,
+                                            "titulo": d["titulo"],
+                                            "local_editora": f"{d['cidade'].strip()} : {d['editora'].strip()}",
+                                            "tipo": d["grau_academico"],
+                                            "instituicao": d["instituicao"].strip(),
+                                            "area": d["area_concentracao"].strip(),
+                                            "assuntos": lista_assuntos,
+                                            "ano": d["ano"].strip(),
+                                            "paginas": d["paginas_input"],
+                                            "dimensoes": d["dimensoes_input"],
+                                        },
+                                    }
+
+                                    with client:
+                                        lote = app.storage.user.setdefault("lote_fichas", [])
+                                        lote.append(ficha_completa)
+                                        app.storage.user["creditos_ativos"] = novo_saldo
+                                        app.storage.user["form_id"] = app.storage.user.get("form_id", 0) + 1
+
+                                        label_saldo.set_text(str(novo_saldo))
+                                        renderizar_painel_lote.refresh()
+                                        limpar_formulario_para_proxima()
+
+                                        if novo_saldo <= 0:
+                                            btn_concluir_ficha.disable()
+
+                                        ui.notify(
+                                            f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
+                                            type="positive",
+                                        )
 
                                 except Exception as e:
                                     err_msg = traceback.format_exc()
