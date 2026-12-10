@@ -1670,6 +1670,30 @@ def pagina_principal():
                             async def concluir_ficha_async():
                                 client = ui.context.client
 
+                                if app.storage.user.get("creditos_ativos", 0) <= 0:
+                                    ui.notify("Você não possui créditos suficientes.", type="warning")
+                                    return
+
+                                d = obter_dados_formulario()
+
+                                if (
+                                    d["tipo_autor"] == "Pessoa Física"
+                                    and not any(a.strip() for a in d["autores_lista"])
+                                    and not d["tem_organizador"]
+                                ):
+                                    ui.notify(
+                                        "Informe ao menos um autor principal ou marque a opção de Organizador.",
+                                        type="negative",
+                                    )
+                                    return
+
+                                if not d["titulo"].strip():
+                                    ui.notify("O Título Principal é obrigatório.", type="negative")
+                                    return
+
+                                txt_ficha, entrada_principal = montar_texto_ficha(d)
+                                preview_ficha.value = txt_ficha
+
                                 with client:
                                     btn_concluir_ficha.disable()
                                     spinner_salvar.set_visibility(True)
@@ -1677,6 +1701,9 @@ def pagina_principal():
                                 try:
                                     uid = app.storage.user["user_uid"]
                                     email_usuario = app.storage.user["usuario_atual"]
+                                    titulo_livro = d["titulo"].strip() or "Não Informado"
+                                    lista_assuntos = d["assuntos"]
+
                                     novo_saldo = await run.io_bound(descontar_credito_usuario, uid)
 
                                     if novo_saldo is not None:
@@ -1688,18 +1715,66 @@ def pagina_principal():
                                             lista_assuntos,
                                         )
 
+                                        ficha_completa = {
+                                            "texto_ficha": txt_ficha,
+                                            "citacao_abnt": gerar_citacao_abnt_nbr6023(
+                                                d["tipo_autor"],
+                                                d["autores_lista"],
+                                                d["entidade_nome"],
+                                                d["titulo"],
+                                                d["tem_organizador"],
+                                                d["organizador_nome"],
+                                                d["abreviatura_org"],
+                                                d["edicao"],
+                                                d["editora"],
+                                                d["cidade"],
+                                                d["ano"],
+                                                d["paginas_input"],
+                                                d["grau_academico"],
+                                                d["instituicao"],
+                                                d["area_concentracao"],
+                                                d["url_acesso"],
+                                            ),
+                                            "dados_marc": {
+                                                "entrada": entrada_principal,
+                                                "titulo": d["titulo"],
+                                                "local_editora": f"{d['cidade'].strip()} : {d['editora'].strip()}",
+                                                "tipo": d["grau_academico"],
+                                                "instituicao": d["instituicao"].strip(),
+                                                "area": d["area_concentracao"].strip(),
+                                                "assuntos": lista_assuntos,
+                                                "ano": d["ano"].strip(),
+                                                "paginas": d["paginas_input"],
+                                                "dimensoes": d["dimensoes_input"],
+                                            },
+                                        }
+
                                         with client:
-                                            app.storage.user.setdefault("lote_fichas", []).append(ficha_completa)
+                                            lote = app.storage.user.setdefault("lote_fichas", [])
+                                            lote.append(ficha_completa)
                                             app.storage.user["creditos_ativos"] = novo_saldo
+                                            app.storage.user["form_id"] = app.storage.user.get("form_id", 0) + 1
+
                                             label_saldo.set_text(str(novo_saldo))
                                             renderizar_painel_lote.refresh()
                                             limpar_formulario_para_proxima()
-                                            ui.notify(f"Ficha guardada! Créditos restantes: {novo_saldo}", type="positive")
+
+                                            if novo_saldo <= 0:
+                                                btn_concluir_ficha.disable()
+
+                                            ui.notify(
+                                                f"Ficha guardada com sucesso! Créditos restantes: {novo_saldo}",
+                                                type="positive",
+                                            )
                                     else:
                                         with client:
                                             ui.notify("Erro ao descontar crédito no banco de dados.", type="negative")
 
                                 except Exception as e:
+                                    err_msg = traceback.format_exc()
+                                    sys.stderr.write(f"\n--- TRACEBACK CONCLUIR FICHA ---\n{err_msg}\n")
+                                    sys.stderr.flush()
+                                    print(err_msg, flush=True)
                                     with client:
                                         ui.notify(f"Erro ao processar requisição: {e}", type="negative")
                                 finally:
@@ -1707,6 +1782,20 @@ def pagina_principal():
                                         spinner_salvar.set_visibility(False)
                                         if app.storage.user.get("creditos_ativos", 0) > 0:
                                             btn_concluir_ficha.enable()
+
+
+                            btn_concluir_ficha = (
+                                ui.button(
+                                    "CONCLUIR FICHA E ENVIAR AO LOTE",
+                                    icon="save",
+                                    on_click=concluir_ficha_async,
+                                )
+                                .props("unelevated color=primary")
+                                .classes("w-full py-3 text-sm font-bold rounded-xl shadow-md")
+                            )
+
+                            if app.storage.user.get("creditos_ativos", 0) <= 0:
+                                btn_concluir_ficha.disable()
 
 from firebase_admin import firestore
 
