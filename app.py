@@ -1747,7 +1747,9 @@ def pagina_principal():
                                                 "dimensoes": d["dimensoes_input"],
                                             },
                                         }
-
+                                        client = ui.context.client
+                                        resultado = await run.io_bound(funcao_sincrona, arg)
+                                        
                                         with client:
                                             lote = app.storage.user.setdefault("lote_fichas", [])
                                             lote.append(ficha_completa)
