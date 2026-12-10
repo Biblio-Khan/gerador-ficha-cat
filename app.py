@@ -15,6 +15,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 import firebase_admin 
 from firebase_admin import auth, credentials, firestore
 from google.oauth2 import service_account
+from google.cloud import firestore
 from datetime import datetime, timezone, timedelta
 from nicegui import app, ui
 from functools import lru_cache
@@ -108,25 +109,31 @@ def atualizar_saldo_usuario(uid: str) -> int:
 def descontar_credito_usuario(uid: str):
     if not uid:
         return None
+
     db = inicializar_firebase()
+
     try:
         doc_ref = db.collection("usuarios").document(uid)
-        doc = doc_ref.get()
+        transaction = db.transaction()
 
-        if not doc.exists:
-            return None
+        @firestore.transactional
+        def _transacao_desconto(tx):
+            snap = doc_ref.get(transaction=tx)
+            if not snap.exists:
+                return None
 
-        dados = doc.to_dict() or {}
-        saldo_atual = dados.get("creditos", 0)
+            dados = snap.to_dict() or {}
+            saldo_atual = dados.get("creditos", 0)
 
-        if saldo_atual <= 0:
-            return None
+            if saldo_atual <= 0:
+                return None
 
-        novo_saldo = saldo_atual - 1
-        doc_ref.update({"creditos": novo_saldo})
-        return novo_saldo
-    except Exception as e:
-        import sys, traceback
+            novo_saldo = saldo_atual - 1
+            tx.update(doc_ref, {"creditos": novo_saldo})
+            return novo_saldo
+
+        return _transacao_desconto(transaction)
+    except Exception:
         sys.stderr.write(traceback.format_exc())
         sys.stderr.flush()
         return None
