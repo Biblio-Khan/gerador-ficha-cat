@@ -180,6 +180,68 @@ def api_obter_produtividade_juridica(uid_usuario: str) -> pd.DataFrame:
         ui.notify(f"Erro ao carregar produtividade: {e}", type="negative")
         return pd.DataFrame(columns=["data", "email", "titulo", "assunto"])
 
+import sys
+import traceback
+from nicegui import app, run, ui
+
+
+def carregar_dados_perfil_firestore(uid_user: str = "", email_user: str = "") -> dict:
+    if "inicializar_firebase" not in globals():
+        return {}
+
+    db = inicializar_firebase()
+    try:
+        doc = None
+        if uid_user:
+            snap = db.collection("usuarios").document(uid_user).get()
+            if snap.exists:
+                doc = snap.to_dict() or {}
+        elif email_user:
+            docs = (
+                db.collection("usuarios")
+                .where("email", "==", email_user.lower().strip())
+                .limit(1)
+                .stream()
+            )
+            for item in docs:
+                doc = item.to_dict() or {}
+                break
+
+        if not doc:
+            return {}
+
+        return {
+            "profissao": doc.get("profissao", "") or "",
+            "instituicao": doc.get("instituicao", "") or "",
+            "foto_perfil": doc.get("foto_perfil", "") or "",
+        }
+    except Exception:
+        sys.stderr.write(traceback.format_exc())
+        sys.stderr.flush()
+        return {}
+
+
+async def hidratar_perfil_ao_iniciar():
+    client = ui.context.client
+    uid_user = app.storage.user.get("user_uid") or ""
+    email_user = (
+        app.storage.user.get("email")
+        or app.storage.user.get("usuario_atual")
+        or ""
+    ).lower().strip()
+
+    if not uid_user and not email_user:
+        return
+
+    dados = await run.io_bound(carregar_dados_perfil_firestore, uid_user, email_user)
+    if not dados:
+        return
+
+    with client:
+        app.storage.user["profissao"] = dados["profissao"]
+        app.storage.user["instituicao"] = dados["instituicao"]
+        app.storage.user["foto_perfil"] = dados["foto_perfil"]
+
 
 def formatar_nome_autor_abnt(nome_completo: str) -> str:
     partes = nome_completo.strip().split()
@@ -525,6 +587,23 @@ def abrir_modal_perfil():
     ).lower().strip()
     uid_user = app.storage.user.get("user_uid")
 
+    def _gravar_firestore(prof: str, inst: str, foto: str):
+        if "inicializar_firebase" not in globals():
+            return
+        db = inicializar_firebase()
+        payload = {
+            "profissao": prof,
+            "instituicao": inst,
+            "foto_perfil": foto,
+        }
+        if uid_user:
+            db.collection("usuarios").document(uid_user).set(payload, merge=True)
+        elif email_user:
+            docs = db.collection("usuarios").where("email", "==", email_user).stream()
+            for doc in docs:
+                db.collection("usuarios").document(doc.id).set(payload, merge=True)
+                break
+
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-6 gap-4 rounded-2xl"):
         with ui.row().classes("items-center gap-2"):
             ui.icon("badge", size="sm").classes("text-purple-700")
@@ -554,8 +633,18 @@ def abrir_modal_perfil():
 
         def ao_enviar_foto(e):
             mime = e.type or "image/png"
-            b64 = base64.b64encode(e.content.read()).decode("utf-8")
-            nova_foto["data_url"] = f"data:{mime};base64,{b64}"
+            raw_bytes = e.content.read()
+            b64 = base64.b64encode(raw_bytes).decode("utf-8")
+            data_url = f"data:{mime};base64,{b64}"
+
+            if len(data_url.encode("utf-8")) > 750_000:
+                ui.notify(
+                    "Imagem muito grande para salvar direto no Firestore. Use uma foto menor (até ~500 KB).",
+                    type="warning",
+                )
+                return
+
+            nova_foto["data_url"] = data_url
             ui.notify("Imagem selecionada! Clique em Salvar para aplicar.", type="info")
 
         ui.upload(
@@ -564,7 +653,8 @@ def abrir_modal_perfil():
             on_upload=ao_enviar_foto,
         ).props("accept=image/* flat bordered").classes("w-full")
 
-        def salvar_perfil():
+        async def salvar_perfil():
+            client = ui.context.client
             prof = (input_profissao.value or "").strip()
             inst = (input_instituicao.value or "").strip()
             foto = nova_foto["data_url"]
@@ -573,27 +663,16 @@ def abrir_modal_perfil():
             app.storage.user["instituicao"] = inst
             app.storage.user["foto_perfil"] = foto
 
-            if "inicializar_firebase" in globals():
-                try:
-                    db = inicializar_firebase()
-                    payload = {
-                        "profissao": prof,
-                        "instituicao": inst,
-                        "foto_perfil": foto,
-                    }
-                    if uid_user:
-                        db.collection("usuarios").document(uid_user).set(payload, merge=True)
-                    elif email_user:
-                        docs = db.collection("usuarios").where("email", "==", email_user).stream()
-                        for doc in docs:
-                            db.collection("usuarios").document(doc.id).set(payload, merge=True)
-                            break
-                except Exception as exc:
+            try:
+                await run.io_bound(_gravar_firestore, prof, inst, foto)
+                with client:
+                    ui.notify("Perfil atualizado com sucesso!", type="positive")
+                    dialog.close()
+                    ui.navigate.reload()
+            except Exception as exc:
+                with client:
                     ui.notify(f"Salvo na sessão; aviso ao gravar no banco: {exc}", type="warning")
-
-            ui.notify("Perfil atualizado com sucesso!", type="positive")
-            dialog.close()
-            ui.navigate.reload()
+                    dialog.close()
 
         with ui.row().classes("justify-end gap-2 mt-2"):
             ui.button("Cancelar", on_click=dialog.close).props("flat")
@@ -711,10 +790,12 @@ def criar_layout_logado(titulo_pagina: str = "BiblioKhan"):
 # =========================================================================
 
 @ui.page("/")
-def pagina_principal():
+async def pagina_principal():
     if not app.storage.user.get("logado", False):
         ui.navigate.to("/login")
         return
+
+    await hidratar_perfil_ao_iniciar()
 
     container_sidebar, label_saldo = criar_layout_logado()
 
