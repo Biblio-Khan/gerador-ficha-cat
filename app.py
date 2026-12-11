@@ -857,10 +857,13 @@ def buscar_vcb_senado(termo_busca: str) -> list:
     return []
 
 
+from docx.shared import Pt, Cm
+from docx.enum.table import WD_ROW_HEIGHT_RULE
+
 def gerar_docx_lote(lista_fichas: list) -> io.BytesIO:
     """
     Gera um documento Word (.docx) contendo as fichas catalográficas em caixa
-    padronizada (Table Grid, fonte Courier New 10pt), uma por página.
+    padronizada de 12,5 cm x 7,5 cm (Table Grid, fonte Courier New 10pt), uma por página.
     """
     doc = Document()
 
@@ -876,9 +879,17 @@ def gerar_docx_lote(lista_fichas: list) -> io.BytesIO:
         table.style = "Table Grid"
         table.autofit = False
         table.allow_autofit = False
-        table.columns[0].width = Pt(400)
+
+        # Largura exata de 12,5 cm
+        table.columns[0].width = Cm(12.5)
+
+        # Altura exata de 7,5 cm
+        row = table.rows[0]
+        row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+        row.height = Cm(7.5)
 
         cell = table.cell(0, 0)
+        cell.width = Cm(12.5)
         cell._element.clear_content()
 
         p = cell.add_paragraph()
