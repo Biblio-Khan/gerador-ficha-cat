@@ -720,12 +720,11 @@ def pagina_login():
                                 return
                             try:
                                 user_criado = auth.create_user(email=email_limpo, password=senha_limpa)
-                                senha_hash = bcrypt.hashpw(senha_limpa.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                                db.collection("usuarios").document(user_criado.uid).set({
-                                    "email": email_limpo,
-                                    "senha": senha_hash,
-                                    "creditos": 4,
-                                })
+                                db.collection("usuarios").document(user_criado.uid).set(
+                                    {"email": email_limpo, "creditos": 4},
+                                    merge=True,
+                                )
+                                salvar_senha_hash_firestore(user_criado.uid, senha_limpa)
                                 ui.notify(
                                     "Conta criada com sucesso! 4 créditos liberados. Faça o login.",
                                     type="positive"
