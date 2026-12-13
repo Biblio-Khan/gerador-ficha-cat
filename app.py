@@ -551,6 +551,15 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         doc_id = usuario_encontrado.get("id")
         senha_hash_banco = usuario_encontrado.get("senha")
 
+        print(
+            "[LOGIN DEBUG]",
+            "doc_id=", doc_id,
+            "tem_hash=", bool(senha_hash_banco),
+            "len_hash=", len(str(senha_hash_banco or "")),
+            "prefixo_hash=", str(senha_hash_banco or "")[:4],
+            "len_senha=", len(senha_limpa),
+        )
+
         if not senha_hash_banco:
             salvar_senha_hash_firestore(doc_id or email_limpo, senha_limpa)
             senha_valida = True
