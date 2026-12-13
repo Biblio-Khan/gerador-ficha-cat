@@ -446,106 +446,143 @@ def atualizar_saldo_usuario(uid: str) -> int:
 import bcrypt
 
 
-def salvar_senha_hash_firestore(uid_ou_email: str, senha_plana: str) -> bool:
-    if not uid_ou_email or not senha_plana:
-        return False
+import bcrypt
+from firebase_admin import auth as fb_auth
+
+
+def salvar_senha_hash_firestore(identificador: str, senha_plana: str) -> str:
+    """Gera hash bcrypt, salva em usuarios/{doc_id} com merge=True e retorna o doc_id."""
+    if not identificador or not senha_plana:
+        return ""
 
     db = inicializar_firebase()
     senha_hash = bcrypt.hashpw(
         senha_plana.encode("utf-8"), bcrypt.gensalt()
     ).decode("utf-8")
 
-    chave = uid_ou_email.strip()
-    doc_ref = db.collection("usuarios").document(chave)
-    if doc_ref.get().exists:
-        doc_ref.set({"senha": senha_hash}, merge=True)
-        return True
-
+    chave = identificador.strip()
     email_limpo = chave.lower()
-    docs = (
+
+    # 1. Tenta localizar pelo campo 'email' na coleção 'usuarios'
+    docs = list(
         db.collection("usuarios")
         .where(filter=FieldFilter("email", "==", email_limpo))
         .stream()
     )
-    encontrou = False
-    for d in docs:
-        db.collection("usuarios").document(d.id).set({"senha": senha_hash}, merge=True)
-        encontrou = True
 
-    if not encontrou:
-        db.collection("usuarios").document(email_limpo).set(
-            {"email": email_limpo, "senha": senha_hash}, merge=True
-        )
+    if docs:
+        doc_id = docs[0].id
+        for d in docs:
+            db.collection("usuarios").document(d.id).set(
+                {"senha": senha_hash, "email": email_limpo},
+                merge=True,
+            )
+        return doc_id
 
-    return True
+    # 2. Se não achou por e-mail, tenta pelo ID direto do documento
+    doc_ref = db.collection("usuarios").document(chave)
+    if doc_ref.get().exists:
+        doc_ref.set({"senha": senha_hash}, merge=True)
+        return chave
 
-import bcrypt
-from google.cloud.firestore_v1.base_query import FieldFilter
+    # 3. Se não existir documento em 'usuarios', usa o UID do Firebase Auth se existir
+    doc_id_final = email_limpo
+    try:
+        user_auth = fb_auth.get_user_by_email(email_limpo)
+        if user_auth and user_auth.uid:
+            doc_id_final = user_auth.uid
+    except Exception:
+        pass
+
+    db.collection("usuarios").document(doc_id_final).set(
+        {"email": email_limpo, "senha": senha_hash, "creditos": 4},
+        merge=True,
+    )
+    return doc_id_final
+
 
 def verificar_login_firebase(email: str, senha: str) -> bool:
     db = inicializar_firebase()
+    email_limpo = (email or "").strip().lower()
+    senha_limpa = senha or ""
+
+    if not email_limpo or not senha_limpa:
+        ui.notify("Informe e-mail e senha.", type="warning")
+        return False
+
     try:
-        # Busca o usuário no Firestore pelo e-mail
-        usuarios_ref = db.collection('usuarios').where(filter=FieldFilter('email', '==', email.strip().lower())).stream()
-        
+        docs = list(
+            db.collection("usuarios")
+            .where(filter=FieldFilter("email", "==", email_limpo))
+            .stream()
+        )
+
         usuario_encontrado = None
-        for doc in usuarios_ref:
-            usuario_encontrado = doc.to_dict()
-            usuario_encontrado['id'] = doc.id
-            break
-            
+        for doc in docs:
+            dados = doc.to_dict() or {}
+            dados["id"] = doc.id
+            usuario_encontrado = dados
+            if dados.get("senha"):
+                break
+
+        # Se o usuário não existe na coleção 'usuarios', verifica se existe no Firebase Auth
+        if not usuario_encontrado:
+            try:
+                user_auth = fb_auth.get_user_by_email(email_limpo)
+                if user_auth:
+                    doc_id = salvar_senha_hash_firestore(user_auth.uid, senha_limpa)
+                    snap = db.collection("usuarios").document(doc_id).get()
+                    usuario_encontrado = snap.to_dict() or {}
+                    usuario_encontrado["id"] = doc_id
+                    usuario_encontrado["email"] = email_limpo
+            except Exception:
+                pass
+
         if not usuario_encontrado:
             ui.notify("Acesso negado: E-mail não cadastrado.", type="negative")
             return False
-            
-        # Pega o hash da senha armazenado no Firestore
-        senha_hash_banco = usuario_encontrado.get('senha')
-        
+
+        doc_id = usuario_encontrado.get("id")
+        senha_hash_banco = usuario_encontrado.get("senha")
+
+        # Se o documento existe mas perdeu o campo 'senha', grava o hash agora e libera
         if not senha_hash_banco:
-            ui.notify("Erro: Conta sem senha configurada.", type="negative")
-            return False
-            
-        # Compara a senha digitada (bytes) com o hash salvo no banco
-        if bcrypt.checkpw(senha.encode('utf-8'), senha_hash_banco.encode('utf-8')):
-            email_salvo = (usuario_encontrado.get('email') or email or "").lower().strip()
-            eh_admin = email_salvo == "sabslobeu@gmail.com"
-
-            app.storage.user["logado"] = True
-            app.storage.user["email"] = email_salvo
-            app.storage.user["usuario_atual"] = email_salvo
-            app.storage.user["user_uid"] = usuario_encontrado.get('id')
-            app.storage.user["profissao"] = usuario_encontrado.get("profissao", "")
-            app.storage.user["instituicao"] = usuario_encontrado.get("instituicao", "")
-            app.storage.user["instituicao_id"] = usuario_encontrado.get("instituicao_id")  # <-- NOVA LINHA
-            app.storage.user["foto_perfil"] = usuario_encontrado.get("foto_perfil", "")
-            app.storage.user["is_admin"] = eh_admin
-
-            # Se a sua função atualizar_saldo_usuario existir, ela roda aqui:
-            if 'atualizar_saldo_usuario' in globals():
-                try:
-                    atualizar_saldo_usuario(usuario_encontrado.get('id'))
-                except Exception:
-                    pass
-
-            ui.notify("Bem-vindo ao BiblioKhan!", type="positive")
-            return True
+            salvar_senha_hash_firestore(doc_id or email_limpo, senha_limpa)
+            senha_valida = True
         else:
+            senha_valida = bcrypt.checkpw(
+                senha_limpa.encode("utf-8"), senha_hash_banco.encode("utf-8")
+            )
+
+        if not senha_valida:
             ui.notify("Acesso negado: Senha incorreta.", type="negative")
             return False
-            
+
+        email_salvo = (usuario_encontrado.get("email") or email_limpo).lower().strip()
+        eh_admin = email_salvo == "sabslobeu@gmail.com"
+
+        app.storage.user["logado"] = True
+        app.storage.user["email"] = email_salvo
+        app.storage.user["usuario_atual"] = email_salvo
+        app.storage.user["user_uid"] = doc_id
+        app.storage.user["profissao"] = usuario_encontrado.get("profissao", "")
+        app.storage.user["instituicao"] = usuario_encontrado.get("instituicao", "")
+        app.storage.user["instituicao_id"] = usuario_encontrado.get("instituicao_id")
+        app.storage.user["foto_perfil"] = usuario_encontrado.get("foto_perfil", "")
+        app.storage.user["is_admin"] = eh_admin
+
+        if "atualizar_saldo_usuario" in globals():
+            try:
+                atualizar_saldo_usuario(doc_id)
+            except Exception:
+                pass
+
+        return True
+
     except Exception as e:
         print(f"Erro no login: {e}")
         ui.notify("Erro ao processar o login no banco de dados.", type="negative")
         return False
-
-
-def realizar_logout():
-    app.storage.user["logado"] = False
-    app.storage.user["user_uid"] = ""
-    app.storage.user["usuario_atual"] = ""
-    app.storage.user["creditos_ativos"] = 0
-    ui.navigate.to("/login")
-
 
 import bcrypt
 import os
