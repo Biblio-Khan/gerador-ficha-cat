@@ -444,6 +444,42 @@ def atualizar_saldo_usuario(uid: str) -> int:
     return saldo_ind
 
 import bcrypt
+
+
+def salvar_senha_hash_firestore(uid_ou_email: str, senha_plana: str) -> bool:
+    if not uid_ou_email or not senha_plana:
+        return False
+
+    db = inicializar_firebase()
+    senha_hash = bcrypt.hashpw(
+        senha_plana.encode("utf-8"), bcrypt.gensalt()
+    ).decode("utf-8")
+
+    chave = uid_ou_email.strip()
+    doc_ref = db.collection("usuarios").document(chave)
+    if doc_ref.get().exists:
+        doc_ref.set({"senha": senha_hash}, merge=True)
+        return True
+
+    email_limpo = chave.lower()
+    docs = (
+        db.collection("usuarios")
+        .where(filter=FieldFilter("email", "==", email_limpo))
+        .stream()
+    )
+    encontrou = False
+    for d in docs:
+        db.collection("usuarios").document(d.id).set({"senha": senha_hash}, merge=True)
+        encontrou = True
+
+    if not encontrou:
+        db.collection("usuarios").document(email_limpo).set(
+            {"email": email_limpo, "senha": senha_hash}, merge=True
+        )
+
+    return True
+
+import bcrypt
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 def verificar_login_firebase(email: str, senha: str) -> bool:
