@@ -863,7 +863,8 @@ from docx.enum.table import WD_ROW_HEIGHT_RULE
 def gerar_docx_lote(lista_fichas: list) -> io.BytesIO:
     """
     Gera um documento Word (.docx) contendo as fichas catalográficas em caixa
-    padronizada de 12,5 cm x 7,5 cm (Table Grid, fonte Courier New 10pt), uma por página.
+    padronizada de 12,5 cm x 7,5 cm (Table Grid, fonte Courier New 10pt),
+    uma abaixo da outra na mesma página.
     """
     doc = Document()
 
@@ -873,7 +874,9 @@ def gerar_docx_lote(lista_fichas: list) -> io.BytesIO:
 
     for idx, ficha_texto in enumerate(lista_fichas):
         if idx > 0:
-            doc.add_page_break()
+            espaco = doc.add_paragraph()
+            espaco.paragraph_format.space_before = Pt(6)
+            espaco.paragraph_format.space_after = Pt(6)
 
         table = doc.add_table(rows=1, cols=1)
         table.style = "Table Grid"
