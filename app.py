@@ -591,6 +591,27 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         ui.notify(f"Erro no login: {detalhe}", type="negative")
         return False
 
+def realizar_logout(redirecionar: str = "/login"):
+    """Limpa os dados de sessão do usuário e redireciona para a tela de login."""
+    try:
+        app.storage.user["logado"] = False
+        app.storage.user["email"] = ""
+        app.storage.user["usuario_atual"] = ""
+        app.storage.user["user_uid"] = ""
+        app.storage.user["is_admin"] = False
+        app.storage.user["profissao"] = ""
+        app.storage.user["instituicao"] = ""
+        app.storage.user["instituicao_id"] = None
+        app.storage.user["foto_perfil"] = ""
+    except Exception as e:
+        print(f"Aviso ao limpar sessão no logout: {e}")
+
+    if redirecionar and "ui" in globals():
+        try:
+            ui.navigate.to(redirecionar)
+        except Exception:
+            pass
+
 import bcrypt
 import os
 
