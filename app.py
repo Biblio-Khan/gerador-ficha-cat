@@ -106,6 +106,29 @@ def atualizar_saldo_usuario(uid: str) -> int:
         return app.storage.user.get("creditos_ativos", 0)
 
 
+from datetime import date, datetime
+
+
+def _licenca_instituicao_valida(dados_inst: dict) -> bool:
+    """Verifica se a licença institucional está ativa e dentro da validade_licenca."""
+    if not dados_inst.get("ativa", True):
+        return False
+
+    valor = dados_inst.get("validade_licenca")
+    if not valor:
+        return True
+
+    data_str = (
+        valor.strftime("%Y-%m-%d")
+        if hasattr(valor, "strftime")
+        else str(valor).strip()[:10]
+    )
+    try:
+        return datetime.strptime(data_str, "%Y-%m-%d").date() >= date.today()
+    except ValueError:
+        return True
+
+
 def descontar_credito_usuario(uid: str):
     if not uid:
         return None
@@ -113,23 +136,42 @@ def descontar_credito_usuario(uid: str):
     db = inicializar_firebase()
 
     try:
-        doc_ref = db.collection("usuarios").document(uid)
+        user_ref = db.collection("usuarios").document(uid)
         transaction = db.transaction()
 
         @firestore.transactional
         def _transacao_desconto(tx):
-            snap = doc_ref.get(transaction=tx)
-            if not snap.exists:
+            user_snap = user_ref.get(transaction=tx)
+            if not user_snap.exists:
                 return None
 
-            dados = snap.to_dict() or {}
-            saldo_atual = dados.get("creditos", 0)
+            dados_user = user_snap.to_dict() or {}
+            inst_id = dados_user.get("instituicao_id")
 
+            # 1. Se o usuário está vinculado a uma instituição, tenta descontar do saldo compartilhado
+            if inst_id:
+                inst_ref = db.collection("instituicoes").document(inst_id)
+                inst_snap = inst_ref.get(transaction=tx)
+
+                if inst_snap.exists:
+                    dados_inst = inst_snap.to_dict() or {}
+                    saldo_inst = int(dados_inst.get("creditos_ativos", 0))
+
+                    if _licenca_instituicao_valida(dados_inst) and saldo_inst > 0:
+                        novo_saldo_inst = saldo_inst - 1
+                        tx.update(inst_ref, {"creditos_ativos": novo_saldo_inst})
+                        return novo_saldo_inst
+
+                # Se a licença institucional estiver inativa, expirada ou zerada, bloqueia o desconto
+                return None
+
+            # 2. Caso contrário (modo individual), desconta dos créditos pessoais do usuário
+            saldo_atual = int(dados_user.get("creditos", 0))
             if saldo_atual <= 0:
                 return None
 
             novo_saldo = saldo_atual - 1
-            tx.update(doc_ref, {"creditos": novo_saldo})
+            tx.update(user_ref, {"creditos": novo_saldo})
             return novo_saldo
 
         return _transacao_desconto(transaction)
@@ -339,6 +381,67 @@ def gerar_docx_referencias_lote(lote_fichas: list) -> io.BytesIO:
 # =========================================================================
 # 4. AUTENTICAÇÃO & TELA DE LOGIN PROFISSIONAL (/login)
 # =========================================================================
+from datetime import date, datetime
+
+
+def _licenca_valida_login(dados_inst: dict) -> bool:
+    if not dados_inst.get("ativa", True):
+        return False
+
+    valor = dados_inst.get("validade_licenca")
+    if not valor:
+        return True
+
+    data_str = (
+        valor.strftime("%Y-%m-%d")
+        if hasattr(valor, "strftime")
+        else str(valor).strip()[:10]
+    )
+    try:
+        return datetime.strptime(data_str, "%Y-%m-%d").date() >= date.today()
+    except ValueError:
+        return True
+
+
+def atualizar_saldo_usuario(uid: str) -> int:
+    if not uid:
+        app.storage.user["creditos_ativos"] = 0
+        app.storage.user["instituicao_id"] = None
+        return 0
+
+    db = inicializar_firebase()
+    user_snap = db.collection("usuarios").document(uid).get()
+    if not user_snap.exists:
+        app.storage.user["creditos_ativos"] = 0
+        app.storage.user["instituicao_id"] = None
+        return 0
+
+    dados_user = user_snap.to_dict() or {}
+    inst_id = dados_user.get("instituicao_id")
+
+    if inst_id:
+        inst_snap = db.collection("instituicoes").document(inst_id).get()
+        if inst_snap.exists:
+            dados_inst = inst_snap.to_dict() or {}
+            app.storage.user["instituicao_id"] = inst_id
+            app.storage.user["instituicao"] = dados_inst.get(
+                "nome", dados_user.get("instituicao", "")
+            )
+
+            if _licenca_valida_login(dados_inst):
+                saldo_inst = int(dados_inst.get("creditos_ativos", 0))
+            else:
+                saldo_inst = 0
+
+            app.storage.user["creditos_ativos"] = saldo_inst
+            return saldo_inst
+
+        app.storage.user["instituicao_id"] = None
+
+    saldo_ind = int(dados_user.get("creditos", 0))
+    app.storage.user["instituicao_id"] = None
+    app.storage.user["creditos_ativos"] = saldo_ind
+    return saldo_ind
 
 import bcrypt
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -377,6 +480,7 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
             app.storage.user["user_uid"] = usuario_encontrado.get('id')
             app.storage.user["profissao"] = usuario_encontrado.get("profissao", "")
             app.storage.user["instituicao"] = usuario_encontrado.get("instituicao", "")
+            app.storage.user["instituicao_id"] = usuario_encontrado.get("instituicao_id")  # <-- NOVA LINHA
             app.storage.user["foto_perfil"] = usuario_encontrado.get("foto_perfil", "")
             app.storage.user["is_admin"] = eh_admin
 
@@ -453,7 +557,7 @@ def pagina_login():
                 ui.label(
                     "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
                     "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão AACR2" \
-                    "E a conformidade com as normas ABNT — trazendo à agilidade que você precisa no dia a dia, reduzindo o tempo "
+                    " e a conformidade com as normas ABNT — trazendo à agilidade que você precisa no dia a dia, reduzindo o tempo "
                     "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
                 ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
@@ -587,15 +691,73 @@ def abrir_modal_perfil():
     ).lower().strip()
     uid_user = app.storage.user.get("user_uid")
 
+    def _buscar_instituicao_ativa(db, inst_texto: str):
+        """Busca na coleção 'instituicoes' por codigo_acesso ou nome exato."""
+        if not inst_texto:
+            return None, None
+
+        # 1. Tenta pelo código de acesso (ex.: BIB-2026)
+        docs_cod = (
+            db.collection("instituicoes")
+            .where("codigo_acesso", "==", inst_texto)
+            .where("ativa", "==", True)
+            .limit(1)
+            .stream()
+        )
+        doc = next(docs_cod, None)
+        if doc:
+            return doc.id, doc.to_dict() or {}
+
+        # 2. Se não achou por código, tenta pelo nome da instituição
+        docs_nome = (
+            db.collection("instituicoes")
+            .where("nome", "==", inst_texto)
+            .where("ativa", "==", True)
+            .limit(1)
+            .stream()
+        )
+        doc = next(docs_nome, None)
+        if doc:
+            return doc.id, doc.to_dict() or {}
+
+        return None, None
+
     def _gravar_firestore(prof: str, inst: str, foto: str):
         if "inicializar_firebase" not in globals():
-            return
+            return {"vinculada": False, "mensagem": ""}
+
         db = inicializar_firebase()
-        payload = {
-            "profissao": prof,
-            "instituicao": inst,
-            "foto_perfil": foto,
-        }
+        inst_id, dados_inst = _buscar_instituicao_ativa(db, inst)
+
+        if inst_id:
+            payload = {
+                "profissao": prof,
+                "instituicao": dados_inst.get("nome", inst),
+                "instituicao_id": inst_id,
+                "foto_perfil": foto,
+            }
+            info_retorno = {
+                "vinculada": True,
+                "instituicao_id": inst_id,
+                "instituicao_nome": dados_inst.get("nome", inst),
+                "creditos_instituicao": int(dados_inst.get("creditos_ativos", 0)),
+                "mensagem": f"Vinculado à {dados_inst.get('nome', inst)}!",
+            }
+        else:
+            # Sem vínculo institucional: mantém texto livre e limpa vínculo anterior
+            payload = {
+                "profissao": prof,
+                "instituicao": inst,
+                "instituicao_id": None,
+                "foto_perfil": foto,
+            }
+            info_retorno = {
+                "vinculada": False,
+                "instituicao_id": None,
+                "instituicao_nome": inst,
+                "mensagem": "",
+            }
+
         if uid_user:
             db.collection("usuarios").document(uid_user).set(payload, merge=True)
         elif email_user:
@@ -603,6 +765,8 @@ def abrir_modal_perfil():
             for doc in docs:
                 db.collection("usuarios").document(doc.id).set(payload, merge=True)
                 break
+
+        return info_retorno
 
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-6 gap-4 rounded-2xl"):
         with ui.row().classes("items-center gap-2"):
@@ -621,8 +785,8 @@ def abrir_modal_perfil():
 
         input_instituicao = (
             ui.input(
-                "Instituição / Órgão",
-                placeholder="Ex.: UFMG, Biblioteca Municipal",
+                "Instituição ou Código da Equipe",
+                placeholder="Ex.: BIB-2026 ou Biblioteca Central",
                 value=app.storage.user.get("instituicao", ""),
             )
             .props("outlined dense")
@@ -664,9 +828,20 @@ def abrir_modal_perfil():
             app.storage.user["foto_perfil"] = foto
 
             try:
-                await run.io_bound(_gravar_firestore, prof, inst, foto)
+                resultado = await run.io_bound(_gravar_firestore, prof, inst, foto)
                 with client:
-                    ui.notify("Perfil atualizado com sucesso!", type="positive")
+                    if resultado and resultado.get("vinculada"):
+                        app.storage.user["instituicao_id"] = resultado["instituicao_id"]
+                        app.storage.user["instituicao"] = resultado["instituicao_nome"]
+                        app.storage.user["creditos_ativos"] = resultado["creditos_instituicao"]
+                        ui.notify(
+                            f"Perfil salvo! {resultado['mensagem']} Saldo da equipe: {resultado['creditos_instituicao']} créditos.",
+                            type="positive",
+                        )
+                    else:
+                        app.storage.user["instituicao_id"] = None
+                        ui.notify("Perfil atualizado com sucesso!", type="positive")
+
                     dialog.close()
                     ui.navigate.reload()
             except Exception as exc:
@@ -1919,6 +2094,8 @@ from firebase_admin import firestore
 
 @ui.page("/admin")
 def pagina_admin():
+    from datetime import date, datetime, timedelta
+
     email_sessao = (
         app.storage.user.get("email")
         or app.storage.user.get("usuario_atual")
@@ -1942,11 +2119,14 @@ def pagina_admin():
 
         ui.separator().classes("mb-6")
 
+        # =====================================================================
+        # SEÇÃO 1: GERENCIAR SALDO DE USUÁRIO INDIVIDUAL
+        # =====================================================================
         ui.label("Gerenciar Saldo de Usuário").classes(
             "text-lg font-semibold text-slate-700 mb-2"
         )
         ui.label(
-            "Digite o e-mail cadastrado do cliente para adicionar créditos ao saldo atual."
+            "Digite o e-mail cadastrado do cliente para consultar o saldo atual e adicionar créditos."
         ).classes("text-sm text-slate-500 mb-4")
 
         with ui.column().classes("w-full gap-4"):
@@ -1955,6 +2135,11 @@ def pagina_admin():
                 .props("outlined dense color=primary")
                 .classes("w-full max-w-md")
             )
+
+            saldo_usuario_label = ui.label("").classes(
+                "text-sm font-semibold text-purple-800 bg-purple-50 px-3 py-2 rounded-lg max-w-md hidden"
+            )
+
             input_creditos_add = (
                 ui.number("Créditos a Adicionar", value=4, min=1, step=1)
                 .props("outlined dense color=primary")
@@ -1962,6 +2147,62 @@ def pagina_admin():
             )
 
             status_label = ui.label("").classes("text-sm font-medium")
+
+            def _buscar_usuario_por_email(db, email_alvo: str):
+                usuarios_ref = (
+                    db.collection("usuarios")
+                    .where("email", "==", email_alvo)
+                    .limit(1)
+                    .stream()
+                )
+                for doc in usuarios_ref:
+                    return doc.id, (doc.to_dict() or {})
+                return None, None
+
+            def consultar_saldo_usuario(notificar_se_nao_achar: bool = True):
+                email_alvo = (input_email_busca.value or "").lower().strip()
+                if not email_alvo:
+                    saldo_usuario_label.classes(add="hidden")
+                    if notificar_se_nao_achar:
+                        ui.notify("Digite o e-mail do cliente para consultar.", type="warning")
+                    return None, None
+
+                try:
+                    db = firestore.client()
+                    usuario_id, dados_usuario = _buscar_usuario_por_email(db, email_alvo)
+
+                    if not usuario_id:
+                        saldo_usuario_label.text = f"Usuário '{email_alvo}' não encontrado."
+                        saldo_usuario_label.classes(remove="hidden")
+                        if notificar_se_nao_achar:
+                            ui.notify("Usuário não encontrado no Firestore.", type="negative")
+                        return None, None
+
+                    saldo_ind = int(dados_usuario.get("creditos", 0))
+                    inst_id = dados_usuario.get("instituicao_id")
+                    inst_nome = dados_usuario.get("instituicao") or inst_id
+
+                    texto_saldo = f"Saldo individual de {email_alvo}: {saldo_ind} crédito(s)"
+
+                    if inst_id:
+                        inst_snap = db.collection("instituicoes").document(inst_id).get()
+                        if inst_snap.exists:
+                            dados_inst = inst_snap.to_dict() or {}
+                            saldo_inst = int(dados_inst.get("creditos_ativos", 0))
+                            nome_inst_exib = dados_inst.get("nome", inst_nome)
+                            texto_saldo += (
+                                f"  |  Equipe ({nome_inst_exib}): {saldo_inst} crédito(s)"
+                            )
+
+                    saldo_usuario_label.text = texto_saldo
+                    saldo_usuario_label.classes(remove="hidden")
+                    return usuario_id, dados_usuario
+
+                except Exception as e:
+                    ui.notify(f"Erro ao consultar saldo: {e}", type="negative")
+                    return None, None
+
+            input_email_busca.on("keydown.enter", lambda: consultar_saldo_usuario(True))
 
             def executar_recarrega():
                 email_alvo = (input_email_busca.value or "").lower().strip()
@@ -1971,21 +2212,13 @@ def pagina_admin():
                     ui.notify("Por favor, digite o e-mail do cliente.", type="warning")
                     return
 
+                if quantidade <= 0:
+                    ui.notify("Informe uma quantidade de créditos maior que zero.", type="warning")
+                    return
+
                 try:
                     db = firestore.client()
-
-                    usuarios_ref = (
-                        db.collection("usuarios")
-                        .where("email", "==", email_alvo)
-                        .stream()
-                    )
-                    usuario_id = None
-                    dados_usuario = None
-
-                    for doc in usuarios_ref:
-                        usuario_id = doc.id
-                        dados_usuario = doc.to_dict()
-                        break
+                    usuario_id, dados_usuario = _buscar_usuario_por_email(db, email_alvo)
 
                     if not usuario_id:
                         ui.notify("Usuário não encontrado no Firestore.", type="negative")
@@ -1993,7 +2226,7 @@ def pagina_admin():
                         status_label.classes("text-red-500")
                         return
 
-                    creditos_atuais = dados_usuario.get("creditos", 0)
+                    creditos_atuais = int(dados_usuario.get("creditos", 0))
                     novo_saldo = creditos_atuais + quantidade
 
                     db.collection("usuarios").document(usuario_id).update({
@@ -2009,6 +2242,11 @@ def pagina_admin():
                     )
                     status_label.classes("text-green-600")
 
+                    saldo_usuario_label.text = (
+                        f"Saldo individual atual de {email_alvo}: {novo_saldo} crédito(s)"
+                    )
+                    saldo_usuario_label.classes(remove="hidden")
+
                     input_email_busca.value = ""
 
                 except Exception as e:
@@ -2016,13 +2254,246 @@ def pagina_admin():
                     status_label.text = f"Erro técnico: {e}"
                     status_label.classes("text-red-500")
 
-            ui.button(
-                "Adicionar Créditos",
-                icon="add_card",
-                on_click=executar_recarrega,
-            ).props("unelevated color=primary").classes(
-                "w-full max-w-md py-2.5 font-semibold rounded-xl shadow-md"
+            with ui.row().classes("w-full max-w-md gap-2"):
+                ui.button(
+                    "Ver Saldo",
+                    icon="search",
+                    on_click=lambda: consultar_saldo_usuario(True),
+                ).props("outline color=primary").classes("py-2.5 rounded-xl")
+
+                ui.button(
+                    "Adicionar Créditos",
+                    icon="add_card",
+                    on_click=executar_recarrega,
+                ).props("unelevated color=primary").classes(
+                    "flex-1 py-2.5 font-semibold rounded-xl shadow-md"
+                )
+
+        ui.separator().classes("my-6")
+
+        # =====================================================================
+        # SEÇÃO 2: GERENCIAR INSTITUIÇÕES E EQUIPES (CRÉDITOS COMPARTILHADOS)
+        # =====================================================================
+        ui.label("Gerenciar Instituições / Equipes").classes(
+            "text-lg font-semibold text-slate-700 mb-2"
+        )
+        ui.label(
+            "Consulte o saldo e a validade da equipe pelo código, cadastre uma nova instituição ou adicione créditos."
+        ).classes("text-sm text-slate-500 mb-4")
+
+        with ui.column().classes("w-full gap-4"):
+            input_inst_nome = (
+                ui.input("Nome da Instituição", placeholder="Ex.: Biblioteca Central UFMG")
+                .props("outlined dense color=primary")
+                .classes("w-full max-w-md")
             )
+            input_inst_codigo = (
+                ui.input("Código de Acesso da Equipe", placeholder="Ex.: UFMG-2026")
+                .props("outlined dense color=primary")
+                .classes("w-full max-w-md")
+            )
+
+            saldo_instituicao_label = ui.label("").classes(
+                "text-sm font-semibold text-indigo-800 bg-indigo-50 px-3 py-2 rounded-lg max-w-md hidden"
+            )
+
+            input_inst_creditos = (
+                ui.number("Créditos do Pacote / a Adicionar", value=2000, min=0, step=1)
+                .props("outlined dense color=primary")
+                .classes("w-full max-w-md")
+            )
+
+            validade_padrao = (date.today() + timedelta(days=365)).strftime("%Y-%m-%d")
+            input_inst_expiracao = (
+                ui.input("Validade da Licença", value=validade_padrao)
+                .props("type=date outlined dense color=primary")
+                .classes("w-full max-w-md")
+            )
+
+            check_inst_ativa = ui.checkbox("Licença Institucional Ativa", value=True)
+
+            status_inst_label = ui.label("").classes("text-sm font-medium")
+
+            def _normalizar_data_licenca(valor) -> str:
+                if not valor:
+                    return ""
+                if hasattr(valor, "strftime"):
+                    return valor.strftime("%Y-%m-%d")
+                return str(valor).strip()[:10]
+
+            def _formatar_status_licenca(ativa_flag: bool, validade_valor) -> str:
+                if not ativa_flag:
+                    return "Inativa"
+                data_str = _normalizar_data_licenca(validade_valor)
+                if data_str:
+                    try:
+                        dt_exp = datetime.strptime(data_str, "%Y-%m-%d").date()
+                        if dt_exp < date.today():
+                            return f"Expirada em {dt_exp.strftime('%d/%m/%Y')}"
+                        return f"Ativa (válida até {dt_exp.strftime('%d/%m/%Y')})"
+                    except ValueError:
+                        return f"Ativa ({data_str})"
+                return "Ativa (sem data limite)"
+
+            def _buscar_instituicao_por_codigo(db, codigo_alvo: str):
+                existentes = (
+                    db.collection("instituicoes")
+                    .where("codigo_acesso", "==", codigo_alvo)
+                    .limit(1)
+                    .stream()
+                )
+                for doc in existentes:
+                    return doc.id, (doc.to_dict() or {})
+                return None, None
+
+            def consultar_saldo_instituicao(notificar_se_nao_achar: bool = True):
+                codigo_alvo = (input_inst_codigo.value or "").strip().upper()
+                if not codigo_alvo:
+                    saldo_instituicao_label.classes(add="hidden")
+                    if notificar_se_nao_achar:
+                        ui.notify("Digite o código de acesso da instituição.", type="warning")
+                    return None, None
+
+                try:
+                    db = firestore.client()
+                    inst_id, dados_inst = _buscar_instituicao_por_codigo(db, codigo_alvo)
+
+                    if not inst_id:
+                        saldo_instituicao_label.text = (
+                            f"Nenhuma instituição encontrada com o código '{codigo_alvo}'."
+                        )
+                        saldo_instituicao_label.classes(remove="hidden")
+                        if notificar_se_nao_achar:
+                            ui.notify("Código de instituição não encontrado.", type="negative")
+                        return None, None
+
+                    nome_inst = dados_inst.get("nome", codigo_alvo)
+                    saldo_inst = int(dados_inst.get("creditos_ativos", 0))
+                    ativa_flag = bool(dados_inst.get("ativa", True))
+                    validade_str = _normalizar_data_licenca(dados_inst.get("validade_licenca"))
+
+                    if not (input_inst_nome.value or "").strip():
+                        input_inst_nome.value = nome_inst
+                    if validade_str:
+                        input_inst_expiracao.value = validade_str
+                    check_inst_ativa.value = ativa_flag
+
+                    status_texto = _formatar_status_licenca(ativa_flag, validade_str)
+                    saldo_instituicao_label.text = (
+                        f"{nome_inst} ({codigo_alvo}): {saldo_inst} crédito(s) | {status_texto}"
+                    )
+                    saldo_instituicao_label.classes(remove="hidden")
+                    return inst_id, dados_inst
+
+                except Exception as e:
+                    ui.notify(f"Erro ao consultar instituição: {e}", type="negative")
+                    return None, None
+
+            input_inst_codigo.on("keydown.enter", lambda: consultar_saldo_instituicao(True))
+
+            def salvar_ou_recarregar_instituicao():
+                nome_inst = (input_inst_nome.value or "").strip()
+                codigo_inst = (input_inst_codigo.value or "").strip().upper()
+                qtd_creditos = int(input_inst_creditos.value or 0)
+                validade_str = (input_inst_expiracao.value or "").strip()
+                ativa = bool(check_inst_ativa.value)
+
+                if not codigo_inst:
+                    ui.notify("Informe o código de acesso da instituição.", type="warning")
+                    return
+
+                if qtd_creditos < 0:
+                    ui.notify("A quantidade de créditos não pode ser negativa.", type="warning")
+                    return
+
+                try:
+                    db = firestore.client()
+                    inst_id, dados = _buscar_instituicao_por_codigo(db, codigo_inst)
+
+                    if inst_id:
+                        saldo_antigo = int(dados.get("creditos_ativos", 0))
+                        novo_saldo = saldo_antigo + qtd_creditos
+                        nome_final = nome_inst or dados.get("nome", codigo_inst)
+                        validade_final = validade_str or _normalizar_data_licenca(
+                            dados.get("validade_licenca")
+                        )
+                        status_texto = _formatar_status_licenca(ativa, validade_final)
+
+                        db.collection("instituicoes").document(inst_id).update({
+                            "nome": nome_final,
+                            "creditos_ativos": novo_saldo,
+                            "validade_licenca": validade_final,
+                            "ativa": ativa,
+                        })
+
+                        ui.notify(
+                            f"Instituição '{nome_final}' atualizada! Novo saldo: {novo_saldo}.",
+                            type="positive",
+                        )
+                        status_inst_label.text = (
+                            f"Atualização concluída ({codigo_inst}): "
+                            f"{saldo_antigo} → {novo_saldo} créditos | {status_texto}."
+                        )
+                        status_inst_label.classes("text-green-600")
+
+                        saldo_instituicao_label.text = (
+                            f"{nome_final} ({codigo_inst}): {novo_saldo} crédito(s) | {status_texto}"
+                        )
+                        saldo_instituicao_label.classes(remove="hidden")
+                    else:
+                        if not nome_inst:
+                            ui.notify(
+                                "Para cadastrar uma nova instituição, preencha também o Nome.",
+                                type="warning",
+                            )
+                            return
+
+                        db.collection("instituicoes").add({
+                            "nome": nome_inst,
+                            "codigo_acesso": codigo_inst,
+                            "creditos_ativos": qtd_creditos,
+                            "validade_licenca": validade_str,
+                            "ativa": ativa,
+                        })
+
+                        status_texto = _formatar_status_licenca(ativa, validade_str)
+                        ui.notify(
+                            f"Instituição '{nome_inst}' criada com {qtd_creditos} créditos!",
+                            type="positive",
+                        )
+                        status_inst_label.text = (
+                            f"Nova instituição cadastrada: {nome_inst} | Código: {codigo_inst} | "
+                            f"Saldo: {qtd_creditos} | {status_texto}"
+                        )
+                        status_inst_label.classes("text-green-600")
+
+                        saldo_instituicao_label.text = (
+                            f"{nome_inst} ({codigo_inst}): {qtd_creditos} crédito(s) | {status_texto}"
+                        )
+                        saldo_instituicao_label.classes(remove="hidden")
+
+                    input_inst_nome.value = ""
+                    input_inst_codigo.value = ""
+
+                except Exception as e:
+                    ui.notify(f"Erro ao salvar instituição: {e}", type="negative")
+                    status_inst_label.text = f"Erro técnico: {e}"
+                    status_inst_label.classes("text-red-500")
+
+            with ui.row().classes("w-full max-w-md gap-2"):
+                ui.button(
+                    "Ver Saldo",
+                    icon="search",
+                    on_click=lambda: consultar_saldo_instituicao(True),
+                ).props("outline color=secondary").classes("py-2.5 rounded-xl")
+
+                ui.button(
+                    "Salvar / Adicionar Créditos",
+                    icon="domain_add",
+                    on_click=salvar_ou_recarregar_instituicao,
+                ).props("unelevated color=secondary").classes(
+                    "flex-1 py-2.5 font-semibold rounded-xl shadow-md"
+                )
 
         ui.separator().classes("my-6")
         ui.button(
