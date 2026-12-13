@@ -501,8 +501,13 @@ def salvar_senha_hash_firestore(identificador: str, senha_plana: str) -> str:
     return doc_id_final
 
 
+import traceback
+import bcrypt
+from firebase_admin import auth as fb_auth
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+
 def verificar_login_firebase(email: str, senha: str) -> bool:
-    db = inicializar_firebase()
     email_limpo = (email or "").strip().lower()
     senha_limpa = senha or ""
 
@@ -511,6 +516,8 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         return False
 
     try:
+        db = inicializar_firebase()
+
         docs = list(
             db.collection("usuarios")
             .where(filter=FieldFilter("email", "==", email_limpo))
@@ -525,7 +532,6 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
             if dados.get("senha"):
                 break
 
-        # Se o usuário não existe na coleção 'usuarios', verifica se existe no Firebase Auth
         if not usuario_encontrado:
             try:
                 user_auth = fb_auth.get_user_by_email(email_limpo)
@@ -545,7 +551,6 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         doc_id = usuario_encontrado.get("id")
         senha_hash_banco = usuario_encontrado.get("senha")
 
-        # Se o documento existe mas perdeu o campo 'senha', grava o hash agora e libera
         if not senha_hash_banco:
             salvar_senha_hash_firestore(doc_id or email_limpo, senha_limpa)
             senha_valida = True
@@ -580,8 +585,10 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         return True
 
     except Exception as e:
-        print(f"Erro no login: {e}")
-        ui.notify("Erro ao processar o login no banco de dados.", type="negative")
+        detalhe = f"{type(e).__name__}: {e}"
+        print(f"Erro no login -> {detalhe}")
+        traceback.print_exc()
+        ui.notify(f"Erro no login: {detalhe}", type="negative")
         return False
 
 import bcrypt
