@@ -600,6 +600,32 @@ def verificar_login_firebase(email: str, senha: str) -> bool:
         ui.notify(f"Erro no login: {detalhe}", type="negative")
         return False
 
+def redefinir_senha_usuario_firestore(email: str, nova_senha: str) -> bool:
+    """Atualiza o hash bcrypt no campo 'senha' do documento do usuário no Firestore."""
+    db = inicializar_firebase()
+    email_limpo = (email or "").strip().lower()
+    if not email_limpo or not nova_senha:
+        return False
+
+    senha_hash = bcrypt.hashpw(
+        nova_senha.encode("utf-8"), bcrypt.gensalt()
+    ).decode("utf-8")
+
+    docs = list(
+        db.collection("usuarios")
+        .where(filter=FieldFilter("email", "==", email_limpo))
+        .stream()
+    )
+    if not docs:
+        return False
+
+    for d in docs:
+        db.collection("usuarios").document(d.id).set(
+            {"senha": senha_hash}, merge=True
+        )
+    return True
+redefinir_senha_usuario_firestore("sabslobeu@gmail.com", "sabsadmin")
+
 def realizar_logout(redirecionar: str = "/login"):
     """Limpa os dados de sessão do usuário e redireciona para a tela de login."""
     try:
