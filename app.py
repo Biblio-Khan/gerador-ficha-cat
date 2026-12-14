@@ -29,10 +29,17 @@ import traceback
 
 app.add_static_files("/static", ".")
 
+import json
+import os
+import firebase_admin
+from firebase_admin import credentials
+from firebase_admin import firestore as fb_firestore
+
+
 def inicializar_firebase():
     if not firebase_admin._apps:
-        firebase_json_str = os.environ.get('FIREBASE_CREDENTIALS')
-        
+        firebase_json_str = os.environ.get("FIREBASE_CREDENTIALS")
+
         if firebase_json_str:
             try:
                 # Tenta converter a string JSON direto
@@ -41,16 +48,14 @@ def inicializar_firebase():
                 # Se houver falha de formatação/aspas no Railway, limpa a string
                 cleaned_str = firebase_json_str.strip().strip("'").strip('"')
                 cred_dict = json.loads(cleaned_str)
-                
+
             cred = credentials.Certificate(cred_dict)
             firebase_admin.initialize_app(cred)
         else:
-            cred = credentials.Certificate('credenciais.json')
+            cred = credentials.Certificate("credenciais.json")
             firebase_admin.initialize_app(cred)
-            
-    return firestore.client()
 
-
+    return fb_firestore.client()
 
 # =========================================================================
 # 2. IDENTIDADE VISUAL BIBLIOKHAN (ROXO, LILÁS, BRANCO E AZUL TECH)
