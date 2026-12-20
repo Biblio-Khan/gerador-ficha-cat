@@ -689,16 +689,16 @@ def pagina_login():
                         ui.image("/static/logo_bibliokhan.png").classes("w-28 rounded-xl")
 
                 ui.label("BiblioKhan").classes("text-4xl font-extrabold tracking-tight text-white")
-                ui.label("O ecossistema inteligente para o profissional bibliotecário").classes(
+                ui.label("O ecossistema inteligente para o profissional catalogador").classes(
                     "text-lg font-medium text-purple-100"
                 )
                 ui.separator().classes("bg-white/20 my-2")
                 
                 # Texto narrativo institucional sobre a BiblioKhan
                 ui.label(
-                    "O BiblioKhan nasceu para transformar a rotina das bibliotecas através da tecnologia. "
+                    "O BiblioKhan nasceu para transformar a rotina editorial por meio da tecnologia. "
                     "Nossa missão é unir a precisão técnica — como a rigorosa catalogação no padrão AACR2" \
-                    " e a conformidade com as normas ABNT — trazendo à agilidade que você precisa no dia a dia, reduzindo o tempo "
+                    " e a conformidade com as normas ABNT — reduzindo o tempo "
                     "gasto em tarefas repetitivas e elevando a qualidade dos serviços de informação."
                 ).classes("text-sm text-purple-50 leading-relaxed font-light")
 
